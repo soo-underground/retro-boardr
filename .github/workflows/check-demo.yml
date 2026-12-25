@@ -1,0 +1,35 @@
+name: Check public demo
+on: workflow_dispatch
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Check HTTPS, frontend assets and guest access
+        env:
+          DEMO_URL: https://retro-bordr.up.railway.app
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          from urllib.request import urlopen
+
+          def get(path):
+              url = os.environ["DEMO_URL"] + path
+              with urlopen(url, timeout=30) as response:
+                  assert response.status == 200 and response.url == url
+                  print(response.status, path)
+                  return response.read()
+
+          assert json.loads(get("/api/health")) == {"ok": True}
+          html = get("/").decode()
+          assert "retro-bordr" in html
+          for extension in ("js", "css"):
+              asset = re.search(r'["\x27]\.?(/assets/[\w.-]+\.' + extension + r')["\x27]', html)
+              assert asset and get(asset.group(1))
+          state = json.loads(get("/api/state"))
+          assert state["me"] is None and state["team"] is None and not state["cards"]
+          PY

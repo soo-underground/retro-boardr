@@ -132,5 +132,6 @@ npm run deploy
 - `npm run build` проверяет типы и собирает фронтенд в `dist/`.
 - Для `npm run test:e2e` освободите порты 5173 и 8000. При первой настройке установите браузеры командой `npx playwright install chromium firefox`. Playwright поднимает сервер с отдельной базой в памяти.
 - `docker compose config --quiet` проверяет конфигурацию Compose.
+- В GitHub Actions можно вручную запустить **Check public demo**. Проверка открывает демо по HTTPS, загружает страницу, скрипт и стили, затем проверяет гостевой доступ к API. Она не создаёт команд и не меняет данные.
 
 См. [устройство и API](ARCHITECTURE.md) и [историю решений, планы и ограничения](for-future-agents.md).
