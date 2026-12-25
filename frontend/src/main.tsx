@@ -18,7 +18,7 @@ import { useBoard, type Controls } from './useBoard'
 import { Deck } from './Deck'
 import { MatchNotice } from './MatchNotice'
 import { ThemeToggle } from './ThemeToggle'
-import mark from '../mark.svg'
+import mark from '../mark.png'
 import crew from './crew.svg'
 import './styles.css'
 

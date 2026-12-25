@@ -4,7 +4,7 @@
 !tsconfig.json
 !vite.config.mjs
 !frontend/index.html
-!frontend/mark.svg
+!frontend/mark.png
 !frontend/public/theme.js
 !frontend/src/*.ts
 !frontend/src/*.tsx
