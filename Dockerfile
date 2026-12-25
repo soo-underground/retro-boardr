@@ -26,4 +26,4 @@ COPY --from=frontend /app/dist ./dist
 COPY backend/ ./backend/
 USER 10001:10001
 EXPOSE 8080
-CMD ["sh", "-c", "exec /app/.venv/bin/python -m uvicorn backend.main:app --host 0.0.0.0 --port \"${PORT:-8080}\" --workers 1 --no-access-log"]
+CMD ["/app/.venv/bin/python", "-I", "-S", "/app/backend/container.py"]

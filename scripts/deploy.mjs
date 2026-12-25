@@ -11,7 +11,7 @@ const railway = (...args) => existsSync(local)
 
 const commit = execFileSync('git', ['rev-parse', '--verify', 'HEAD'], { encoding: 'utf8' }).trim()
 const inputs = [
-  'Dockerfile', '.dockerignore', 'railway.toml', 'backend', 'frontend',
+  'Dockerfile', '.dockerignore', 'backend', 'frontend',
   'pyproject.toml', 'uv.lock', '.python-version', 'package.json',
   'package-lock.json', 'tsconfig.json', 'vite.config.mjs',
 ]
