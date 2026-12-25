@@ -3,11 +3,11 @@ import { Heart, X, Layers, ArrowLeft, ArrowRight } from 'lucide-react'
 import type { Card, Choice } from './api'
 
 type Props = {
-  card: Card
+  card: Pick<Card, 'id' | 'text'>
   remaining: number
   total: number
   busy: boolean
-  vote: (choice: Choice) => Promise<boolean>
+  vote: (choice: Choice) => boolean | Promise<boolean>
 }
 
 export function Deck({ card, remaining, total, busy, vote }: Props) {

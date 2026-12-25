@@ -1165,3 +1165,218 @@ textarea {
     transition: none !important;
   }
 }
+
+.landing {
+  width: min(100%, 1192px);
+  margin: auto;
+  padding: 48px 46px 62px;
+  grid-template-columns: minmax(0, 1fr) minmax(380px, 42%);
+  gap: clamp(32px, 6vw, 88px);
+}
+.intro {
+  justify-self: start;
+}
+.intro h1 {
+  font-size: clamp(41px, 4.8vw, 64px);
+  line-height: 1.08;
+  letter-spacing: -0.043em;
+  font-weight: 780;
+}
+.intro h1 span {
+  display: block;
+  width: fit-content;
+  position: relative;
+  color: var(--violet);
+}
+.intro h1 span::after {
+  content: '';
+  position: absolute;
+  left: 1%;
+  right: -3%;
+  top: 103%;
+  height: 0.21em;
+  border-radius: 50%;
+  border-top: 0.085em solid light-dark(#ff9675, #ffac92);
+  transform: rotate(-1.6deg);
+}
+.benefits {
+  margin: 48px 0 34px;
+  padding: 0;
+  display: grid;
+  gap: 23px;
+  list-style: none;
+}
+.benefits li {
+  display: flex;
+  align-items: center;
+  gap: 17px;
+}
+.benefits li > span {
+  display: grid;
+  flex: none;
+  width: 46px;
+  height: 46px;
+  place-items: center;
+  border-radius: 14px;
+  transform: rotate(-6deg);
+}
+.benefits li:nth-child(2) > span {
+  transform: rotate(6deg);
+}
+.benefits strong {
+  font-size: 19px;
+  font-weight: 660;
+  letter-spacing: -0.032em;
+}
+.benefits p {
+  text-wrap: pretty;
+  margin-top: 3px;
+  color: var(--subtle);
+}
+.try-demo {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.try-demo .primary {
+  min-height: 54px;
+  padding-inline: 23px;
+  font-size: 16px;
+}
+.try-demo small {
+  color: var(--subtle);
+  font-weight: 480;
+}
+.landing .login {
+  padding-block: 30px;
+}
+.login h2 {
+  margin: 0 0 22px;
+  font-size: 28px;
+  letter-spacing: -0.045em;
+}
+.solo {
+  max-width: 708px;
+  padding-bottom: 16px;
+}
+.solo .toolbar button {
+  min-height: 40px;
+}
+.solo-finish {
+  padding: 24px 32px 32px;
+}
+.solo-finish .form-actions {
+  margin-top: 20px;
+}
+.solo-finish .topic:only-child {
+  grid-column: 1 / -1;
+  min-height: 0;
+}
+.solo-finish .topics:empty {
+  margin: 0;
+}
+@media (max-width: 1060px) {
+  .landing {
+    padding-inline: 32px;
+    gap: 30px;
+  }
+  .benefits p {
+    font-size: 15px;
+  }
+  .benefits strong {
+    font-size: 17px;
+  }
+  .landing .login {
+    padding-inline: 26px;
+  }
+  .try-demo {
+    gap: 10px;
+  }
+  .try-demo small {
+    font-size: 12px;
+  }
+}
+@media (max-width: 850px) {
+  .landing {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+    align-content: center;
+    padding: 21px 16px 18px;
+    gap: 19px;
+  }
+  .intro {
+    justify-self: center;
+    width: min(100%, 464px);
+  }
+  .intro h1 {
+    text-align: center;
+    font-size: clamp(32px, 8.8vw, 46px);
+  }
+  .intro h1 span {
+    margin-inline: auto;
+  }
+  .benefits {
+    gap: 11px;
+    margin: 27px auto 18px;
+    width: fit-content;
+  }
+  .benefits li {
+    gap: 10px;
+  }
+  .benefits li > span {
+    width: 29px;
+    height: 29px;
+    border-radius: 9px;
+  }
+  .benefits svg {
+    width: 17px;
+  }
+  .benefits strong {
+    font-size: clamp(14px, 4vw, 16px);
+    font-weight: 590;
+  }
+  .benefits p {
+    display: none;
+  }
+  .try-demo {
+    justify-content: center;
+  }
+  .try-demo .primary {
+    min-height: 48px;
+  }
+  .landing .login {
+    padding: 18px;
+  }
+  .landing .crew {
+    display: none;
+  }
+  .login h2 {
+    margin-bottom: 15px;
+    font-size: 23px;
+  }
+}
+@media (max-width: 570px) {
+  .solo-finish {
+    padding: 16px 18px 22px;
+  }
+  .solo .toolbar button,
+  .solo .toolbar .tag {
+    font-size: 13px;
+    gap: 5px;
+  }
+  .solo-finish .topic {
+    min-height: 0;
+    padding: 16px;
+  }
+  .solo-finish .topic p {
+    margin-top: 12px;
+    font-size: 17px;
+  }
+}
+@media (max-width: 460px) {
+  .try-demo {
+    flex-direction: column;
+    gap: 7px;
+  }
+}

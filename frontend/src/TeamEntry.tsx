@@ -1,5 +1,15 @@
 import { useEffect, useState } from 'react'
-import { ArrowRight, KeyRound, UserRound, UsersRound } from 'lucide-react'
+import {
+  ArrowRight,
+  CirclePlay,
+  Heart,
+  KeyRound,
+  ListChecks,
+  PencilLine,
+  UserRound,
+  UsersRound,
+} from 'lucide-react'
+import { SoloDemo } from './SoloDemo'
 import type { Controls } from './useBoard'
 import crew from './crew.svg'
 
@@ -25,6 +35,51 @@ export function useInvitation(currentCode?: string) {
   return { invite: code === currentCode ? '' : code, dismiss }
 }
 
+function Intro({ onTry, busy }: { onTry: () => void; busy: boolean }) {
+  return (
+    <section className="intro" aria-labelledby="headline">
+      <h1 id="headline">
+        На ретро уже есть <span>что обсудить</span>
+      </h1>
+      <ul className="benefits">
+        <li>
+          <span className="tint1">
+            <PencilLine />
+          </span>
+          <div>
+            <strong>Собирайте темы весь спринт</strong>
+            <p>Отмечайте, что мешало работе, пока помните детали.</p>
+          </div>
+        </li>
+        <li>
+          <span className="tint3">
+            <Heart />
+          </span>
+          <div>
+            <strong>Голосуйте свайпом</strong>
+            <p>Вам тоже мешало? Смахните карточку вправо.</p>
+          </div>
+        </li>
+        <li>
+          <span className="tint2">
+            <ListChecks />
+          </span>
+          <div>
+            <strong>Начните ретро с готовой повесткой</strong>
+            <p>Одного лайка достаточно, чтобы тема попала на доску.</p>
+          </div>
+        </li>
+      </ul>
+      <div className="try-demo">
+        <button type="button" className="primary" onClick={onTry} disabled={busy}>
+          <CirclePlay size={21} /> Попробовать одному
+        </button>
+        <small>Две карточки · без регистрации</small>
+      </div>
+    </section>
+  )
+}
+
 type Props = Controls & {
   invite: string
   dismiss: () => void
@@ -33,6 +88,7 @@ type Props = Controls & {
 }
 
 export function TeamEntry({ send, busy, invite, dismiss, clearError, currentTeam }: Props) {
+  const [screen, setScreen] = useState<'home' | 'demo' | 'newTeam'>('home')
   const [create, setCreate] = useState(!invite)
   const [name, setName] = useState('')
   const [teamName, setTeamName] = useState('')
@@ -40,8 +96,29 @@ export function TeamEntry({ send, busy, invite, dismiss, clearError, currentTeam
   const canEnter = name.trim() && (create ? teamName.trim() : invite || code.trim())
   const tabs = ['Создать команду', 'Войти в команду']
 
+  if (screen === 'demo') {
+    return (
+      <SoloDemo
+        onExit={() => setScreen('home')}
+        onCreate={() => {
+          setCreate(true)
+          setScreen('newTeam')
+        }}
+      />
+    )
+  }
+
   return (
-    <main className="welcome">
+    <main className={invite ? 'welcome' : 'welcome landing'}>
+      {!invite && (
+        <Intro
+          busy={busy}
+          onTry={() => {
+            clearError()
+            setScreen('demo')
+          }}
+        />
+      )}
       <form
         className="panel login"
         onSubmit={(event) => {
@@ -55,17 +132,19 @@ export function TeamEntry({ send, busy, invite, dismiss, clearError, currentTeam
         }}
       >
         <img className="crew" src={crew} alt="" />
-        <h1>{invite ? 'Вас пригласили на ретро' : 'Ретро команды'}</h1>
         {invite ? (
-          <p>
-            Представьтесь, чтобы открыть доску.
-            {currentTeam && (
-              <> Вы выйдете из команды «{currentTeam}». Участие и оценки сохранятся.</>
-            )}
-          </p>
+          <>
+            <h1>Вас пригласили на ретро</h1>
+            <p>
+              Представьтесь, чтобы открыть доску.
+              {currentTeam && (
+                <> Вы выйдете из команды «{currentTeam}». Участие и оценки сохранятся.</>
+              )}
+            </p>
+          </>
         ) : (
           <>
-            <p>Расскажите, что мешало работе, и вместе выберите темы для обсуждения.</p>
+            <h2>Ретро команды</h2>
             <div className="entry-tabs" role="tablist" aria-label="Доступ к доске">
               {tabs.map((label, index) => (
                 <button
@@ -75,6 +154,7 @@ export function TeamEntry({ send, busy, invite, dismiss, clearError, currentTeam
                   aria-selected={create === (index === 0)}
                   tabIndex={create === (index === 0) ? 0 : -1}
                   onClick={() => {
+                    setScreen('home')
                     setCreate(index === 0)
                     clearError()
                   }}
@@ -99,6 +179,7 @@ export function TeamEntry({ send, busy, invite, dismiss, clearError, currentTeam
                   <UsersRound size={19} />
                   <input
                     id="team"
+                    autoFocus={screen === 'newTeam'}
                     autoComplete="off"
                     placeholder="Например, Маяк"
                     required

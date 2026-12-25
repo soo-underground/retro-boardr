@@ -43,6 +43,15 @@ async function submit(page: Page, text: string) {
   await page.getByRole('button', { name: 'Добавить карточку' }).click()
 }
 
+async function swipeRight(page: Page) {
+  const box = await page.locator('.swipe').boundingBox()
+  if (!box) throw Error('Нет карточки для свайпа')
+  await page.mouse.move(box.x + 50, box.y + 70)
+  await page.mouse.down()
+  await page.mouse.move(box.x + 185, box.y + 70, { steps: 5 })
+  await page.mouse.up()
+}
+
 async function preview(page: Page, name: string) {
   if (!process.env.SAVE_PREVIEWS) return
   await page.evaluate(() => document.fonts.ready)
@@ -102,6 +111,69 @@ test('переключатель работает при запрете лока
   await page.getByRole('button', { name: 'Включить тёмную тему' }).click()
   await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark')
   await expect(page.getByLabel('Имя или ник')).toBeVisible()
+})
+
+test('демо без входа показывает только поддержанные темы и не пишет в API', async ({ page }) => {
+  const writes: string[] = []
+  page.on('request', (request) => {
+    const path = new URL(request.url()).pathname
+    if (path.startsWith('/api/') && request.method() !== 'GET') writes.push(path)
+  })
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Попробовать одному' }).click()
+  const deck = page.locator('.deck')
+  await expect(deck).toContainText('1 из 2')
+  const first = await deck.locator('.swipe p').innerText()
+  await preview(page, 'solo')
+  await page.keyboard.press('ArrowRight')
+  await expect(deck).toContainText('2 из 2')
+  await expect(deck.locator('.swipe p')).not.toHaveText(first)
+  await page.getByRole('button', { name: /^Дизлайк/ }).click()
+  await expect(page.locator('.results .topic p')).toHaveText([first])
+  await preview(page, 'solo-results')
+
+  await page.getByRole('button', { name: 'Ещё раз' }).click()
+  for (const index of [1, 2]) {
+    await expect(deck).toContainText(index + ' из 2')
+    await page.keyboard.press('ArrowLeft')
+  }
+  await expect(page.locator('.results')).toContainText('Общих тем пока нет')
+  await expect(page.locator('.topic')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Создать команду' }).click()
+  await expect(page.getByLabel('Название команды')).toBeFocused()
+  expect(writes).toEqual([])
+})
+
+test('на телефоне из демо можно вернуться к заполненной форме и начать заново', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 680 })
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.goto('/')
+  const start = page.getByRole('button', { name: 'Попробовать одному' })
+  const team = page.getByLabel('Название команды')
+  const name = page.getByLabel('Имя или ник')
+  await team.fill('Маяк')
+  await name.fill('Саша')
+  expect(await page.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true)
+  await start.click()
+  await expect(page.locator('.deck')).toContainText('1 из 2')
+  await checkHeader(page)
+  expect(await page.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true)
+  await swipeRight(page)
+  await expect(page.locator('.deck')).toContainText('2 из 2')
+  await page.getByRole('button', { name: 'На главную' }).click()
+  await expect(team).toHaveValue('Маяк')
+  await expect(name).toHaveValue('Саша')
+  await start.click()
+  for (const index of [1, 2]) {
+    await expect(page.locator('.deck')).toContainText(index + ' из 2')
+    await page.getByRole('button', { name: /^Лайк/ }).click()
+  }
+  await expect(page.locator('.results .topic')).toHaveCount(2)
+  expect(await page.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true)
+  await preview(page, 'solo-results-mobile')
+  await page.getByRole('button', { name: 'На главную' }).click()
+  await expect(team).toHaveValue('Маяк')
+  await expect(name).toHaveValue('Саша')
 })
 
 test('при ошибках 429 и 409 формы показывают ответ сервера и сохраняют текст', async ({ page }) => {
@@ -171,6 +243,7 @@ test('двое участников голосуют и видят одну до
     await b.goto(await inviteLink(a))
     await expect(b.getByRole('heading', { name: 'Вас пригласили на ретро' })).toBeVisible()
     await expect(b.getByLabel('Код команды')).toHaveCount(0)
+    await expect(b.getByRole('button', { name: 'Попробовать одному' })).toHaveCount(0)
     await preview(b, 'invite-mobile')
     await enter(b, 'Облако')
     await expect(b.getByLabel('Что мешало работе?')).toBeVisible()
@@ -227,12 +300,7 @@ test('двое участников голосуют и видят одну до
     await a.getByRole('button', { name: 'Новая карточка' }).click()
     await submit(a, 'На демо не хватило времени')
     await expect(b.locator('.swipe')).toContainText('На демо')
-    const box = await b.locator('.swipe').boundingBox()
-    if (!box) throw Error('Нет карточки для свайпа')
-    await b.mouse.move(box.x + 50, box.y + 70)
-    await b.mouse.down()
-    await b.mouse.move(box.x + 185, box.y + 70, { steps: 5 })
-    await b.mouse.up()
+    await swipeRight(b)
     await expect(a.locator('.topic')).toHaveCount(2)
     await expect(b.locator('.topic')).toHaveCount(2)
     await expect(noticeA).toContainText('На демо не хватило времени')

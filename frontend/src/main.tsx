@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef } from 'react'
+import { useEffect, useLayoutEffect, useState, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   CircleHelp,
@@ -6,7 +6,6 @@ import {
   X,
   Plus,
   Heart,
-  Layers,
   ArrowUpRight,
   TriangleAlert,
 } from 'lucide-react'
@@ -16,6 +15,7 @@ import { Participants } from './Participants'
 import { TeamEntry, useInvitation } from './TeamEntry'
 import { useBoard, type Controls } from './useBoard'
 import { Deck } from './Deck'
+import { Results } from './Results'
 import { MatchNotice } from './MatchNotice'
 import { ThemeToggle } from './ThemeToggle'
 import mark from '../mark.png'
@@ -137,38 +137,6 @@ function Composer({
   )
 }
 
-function Results({ state }: { state: TeamState }) {
-  const topics = state.cards.filter((c) => c.likes).sort((a, b) => b.likes! - a.likes!)
-  return (
-    <section className="results">
-      <div className="tag">
-        <Layers size={16} /> Доска ретро
-      </div>
-      <h1>{topics.length ? 'Обсудим вместе' : 'Общих тем пока нет'}</h1>
-      <p>
-        {state.team.forced && 'Создатель открыл доску досрочно. Учтены только полученные голоса. '}
-        {topics.length
-          ? 'Эти темы поддержал хотя бы один коллега.'
-          : 'Пока ни одна карточка не получила лайк. Можно добавить ещё одну.'}
-      </p>
-      <div className="topics">
-        {topics.map((c, i) => (
-          <article key={c.id} className={'topic tint' + (i % 4)}>
-            <div>
-              <span>#{i + 1}</span>
-              <strong aria-label={'Лайков ' + c.likes}>
-                <Heart size={16} fill="currentColor" />
-                {c.likes}
-              </strong>
-            </div>
-            <p>{c.text}</p>
-          </article>
-        ))}
-      </div>
-    </section>
-  )
-}
-
 function Waiting({ state, compose }: { state: TeamState; compose: () => void }) {
   const empty = !state.cards.length
   const solo = state.members.length < 2
@@ -229,7 +197,7 @@ function Workspace({ state, busy, send }: Controls & { state: TeamState }) {
               pending={pending.length}
             />
           ) : state.ready ? (
-            <Results state={state} />
+            <Results cards={state.cards} forced={state.team.forced} />
           ) : pending.length ? (
             <Deck
               key={pending[0].id}
@@ -289,6 +257,10 @@ function Workspace({ state, busy, send }: Controls & { state: TeamState }) {
 function App() {
   const { state, send, busy, error, offline, refresh, clearError } = useBoard()
   const { invite, dismiss } = useInvitation(state?.team?.code)
+  // The entry form may be below the fold on a phone.
+  useLayoutEffect(() => {
+    window.scrollTo(0, 0)
+  }, [state?.me?.id, invite])
   return (
     <>
       <header>
