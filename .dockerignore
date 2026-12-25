@@ -1,0 +1,16 @@
+**
+!package.json
+!package-lock.json
+!tsconfig.json
+!vite.config.mjs
+!frontend/index.html
+!frontend/mark.svg
+!frontend/public/theme.js
+!frontend/src/*.ts
+!frontend/src/*.tsx
+!frontend/src/*.css
+!frontend/src/*.svg
+!.python-version
+!pyproject.toml
+!uv.lock
+!backend/*.py

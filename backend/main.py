@@ -1,0 +1,391 @@
+"""Same-origin API, team notifications and optional static web client."""
+
+import asyncio
+import math
+import os
+import re
+from contextlib import asynccontextmanager
+from pathlib import Path
+from secrets import token_urlsafe
+from time import time
+from typing import Annotated
+from urllib.parse import urlsplit
+
+from fastapi import Depends, FastAPI, Header, Request, Response, WebSocket
+from fastapi import Path as PathParam
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ConfigDict, Field
+from slowapi import Limiter
+from slowapi.errors import RateLimitExceeded
+from slowapi.util import get_remote_address
+from starlette.concurrency import run_in_threadpool
+from starlette.requests import HTTPConnection
+from starlette.websockets import WebSocketDisconnect
+
+from . import storage
+from .config import Limits
+from .domain import Choice, State
+
+DATABASE = Path(__file__).resolve().parents[1] / "data" / "retro.db"
+COOKIE = "retro_session"
+DEVICE = "retro_device"
+DEVICE_TTL = 365 * 24 * 60 * 60
+LOCAL_HOSTS = {
+    f"{host}:{port}" for host in ("127.0.0.1", "localhost") for port in (5173, 8000)
+}
+
+
+class Command(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+class Profile(Command):
+    name: str = Field(min_length=1, max_length=32, pattern=r"^[^\p{Cc}]+$")
+
+
+class CreateTeam(Profile):
+    teamName: str = Field(min_length=1, max_length=64, pattern=r"^[^\p{Cc}]+$")
+
+
+class JoinTeam(Profile):
+    code: str = Field(min_length=1, max_length=64)
+
+
+class NewCard(Command):
+    text: str = Field(min_length=1, max_length=500, pattern=r"^[^\x00]+$")
+
+
+class Vote(Command):
+    vote: Choice
+
+
+class NextRound(Command):
+    round: int = Field(strict=True, ge=1, lt=2**63 - 1)
+
+
+def _origin() -> str:
+    value = os.getenv("RETRO_PUBLIC_URL", "").strip().rstrip("/").lower()
+    if not value and (domain := os.getenv("RAILWAY_PUBLIC_DOMAIN", "").strip()):
+        value = f"https://{domain.lower()}"
+    if not value:
+        return ""
+    parsed = urlsplit(value)
+    if (
+        not re.fullmatch(r"https?://[a-z0-9.-]+(:[0-9]{1,5})?", value)
+        or not parsed.hostname
+        or (
+            parsed.scheme != "https"
+            and parsed.hostname not in ("127.0.0.1", "localhost")
+        )
+        or parsed.port == 0
+    ):
+        raise ValueError(
+            "RETRO_PUBLIC_URL must be a single HTTPS origin or local HTTP origin"
+        )
+    if (parsed.scheme, parsed.port) in {("https", 443), ("http", 80)}:
+        return f"{parsed.scheme}://{parsed.hostname}"
+    return value
+
+
+def _allowed(request: HTTPConnection, origin: str) -> bool:
+    host = request.headers.get("host", "").lower()
+    source = request.headers.get("origin")
+    if origin:
+        if host != urlsplit(origin).netloc:
+            return False
+    elif (
+        host not in LOCAL_HOSTS
+        or not request.client
+        or request.client.host not in ("127.0.0.1", "::1")
+    ):
+        return False
+    if source is None:
+        return request.scope.get("method") == "GET"
+    return (
+        source == origin if origin else source in {f"http://{h}" for h in LOCAL_HOSTS}
+    )
+
+
+def _session(request: HTTPConnection) -> str:
+    return request.cookies.get(request.app.state.cookie_prefix + COOKIE, "")
+
+
+Token = Annotated[str, Depends(_session)]
+ResourceId = Annotated[int, PathParam(ge=1, le=2**63 - 1)]
+ExpectedRound = Annotated[int | None, Header(alias="X-Round", ge=1, le=2**63 - 1)]
+
+
+def _error(status: int, message: str) -> JSONResponse:
+    return JSONResponse({"detail": message}, status_code=status)
+
+
+def _member_key(request: Request) -> str:
+    viewer = request.state.viewer
+    if viewer is None:
+        return f"guest:{get_remote_address(request)}"
+    return f"member:{viewer.id}"
+
+
+ERRORS = {
+    storage.NotLoggedIn: (401, "Сессия истекла. Войдите в команду ещё раз."),
+    storage.OwnCard: (403, "Свою карточку оценивать нельзя."),
+    storage.Forbidden: (403, "Это действие доступно только создателю команды."),
+    storage.UnknownCard: (404, "Карточка не найдена."),
+    storage.RoundChanged: (409, "Уже начался другой раунд. Проверьте доску."),
+    storage.UnknownTeam: (
+        404,
+        "Команда не найдена. Проверьте код или попросите новую ссылку.",
+    ),
+    storage.UnknownMember: (404, "Участник не найден."),
+    storage.NameTaken: (
+        409,
+        "Это имя уже занято. Выберите другое или войдите из прежнего браузера.",
+    ),
+    storage.InvalidAction: (
+        409,
+        "Действие недоступно. Проверьте состав команды и карточки.",
+    ),
+    RequestValidationError: (422, "Проверьте введённые данные."),
+}
+
+
+def create_app(db_path: str | Path | None = None) -> FastAPI:
+    limits = Limits.from_env()
+    store = storage.SQLiteBoard(
+        db_path or os.getenv("RETRO_DB_PATH") or DATABASE, limits
+    )
+    # All vote URLs share a counter, regardless of the card ID.
+    limiter = Limiter(
+        key_func=get_remote_address, key_style="endpoint", storage_uri="memory://"
+    )
+    origin = _origin()
+    secure = origin.startswith("https://")
+    sockets: dict[WebSocket, int] = {}
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        store.initialize()
+        try:
+            yield
+        finally:
+            store.engine.dispose()
+
+    app = FastAPI(title="retro-bordr", lifespan=lifespan, openapi_url=None)
+    app.state.limiter = limiter
+    # Browser cookies are shared across ports. Keep the local demo, dev database
+    # and local Compose service from overwriting each other's session.
+    prefix = ""
+    if origin and not secure:
+        prefix = f"port{urlsplit(origin).port or 80}_"
+    elif store.engine.url.database == ":memory:":
+        prefix = "demo_"
+    app.state.cookie_prefix = prefix
+
+    async def notify(socket: WebSocket, team_id: int):
+        try:
+            current = await run_in_threadpool(store.session_viewer, _session(socket))
+            if not current or current.team_id != team_id:
+                sockets.pop(socket, None)
+                await asyncio.wait_for(socket.close(code=1008), timeout=1)
+                return
+            await asyncio.wait_for(socket.send_text("changed"), timeout=1)
+        except (RuntimeError, WebSocketDisconnect, OSError, TimeoutError):
+            sockets.pop(socket, None)
+
+    @app.middleware("http")
+    async def same_origin(request: Request, call_next):
+        if request.url.path == "/api/health" and request.method == "GET":
+            return await call_next(request)
+        if not _allowed(request, origin):
+            return _error(403, "Недопустимый адрес приложения.")
+        mutation = request.method not in {"GET", "HEAD"}
+        teams = set()
+        if mutation:
+            if (
+                request.headers.get("content-type", "").split(";")[0].strip().lower()
+                != "application/json"
+            ):
+                return _error(415, "Ожидается JSON.")
+            current = await run_in_threadpool(store.session_viewer, _session(request))
+            request.state.viewer = current
+            # A different tab may have switched the shared session since rendering.
+            if current is not None:
+                if request.headers.get("x-team-id", str(current.team_id)) != str(
+                    current.team_id
+                ):
+                    return _error(
+                        409, "Команда сменилась в другой вкладке. Обновите страницу."
+                    )
+                if request.headers.get("x-user-id", str(current.id)) != str(current.id):
+                    return _error(
+                        409, "Профиль сменился в другой вкладке. Обновите страницу."
+                    )
+                teams.add(current.team_id)
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        if origin:
+            ws_origin = origin.replace("http", "ws", 1)
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; "
+                "object-src 'none'; form-action 'self'; style-src 'self' 'unsafe-inline'; "
+                f"connect-src 'self' {ws_origin}"
+            )
+        if (
+            mutation
+            and response.status_code == 200
+            and not request.url.path.endswith("/match/claim")
+        ):
+            joined_team = getattr(request.state, "joined_team", None)
+            if joined_team is not None:
+                teams.add(joined_team)
+            await asyncio.gather(
+                *(
+                    notify(socket, team)
+                    for socket, team in tuple(sockets.items())
+                    if team in teams
+                )
+            )
+        return response
+
+    async def api_error(_, exc):
+        return _error(*ERRORS[type(exc)])
+
+    for error in ERRORS:
+        app.add_exception_handler(error, api_error)
+
+    @app.exception_handler(storage.CapacityReached)
+    async def capacity_error(_, exc: storage.CapacityReached):
+        return _error(409, exc.detail)
+
+    @app.exception_handler(RateLimitExceeded)
+    async def rate_error(request: Request, _: RateLimitExceeded):
+        item, keys = request.state.view_rate_limit
+        reset, _remaining = limiter.limiter.get_window_stats(item, *keys)
+        wait = max(1, math.ceil(reset - time()))
+        delay = f"{wait} сек." if wait < 60 else f"{math.ceil(wait / 60)} мин."
+        response = _error(429, f"Слишком много запросов. Попробуйте через {delay}")
+        response.headers["Retry-After"] = str(wait)
+        return response
+
+    def set_cookie(response: Response, key: str, value: str, ttl: int):
+        response.set_cookie(
+            prefix + key,
+            value,
+            path="/api",
+            max_age=ttl,
+            httponly=True,
+            secure=secure,
+            samesite="lax",
+        )
+
+    def device(request: Request, response: Response) -> str:
+        value = request.cookies.get(prefix + DEVICE)
+        if not value or not re.fullmatch(r"[a-zA-Z0-9_-]{43}", value):
+            value = token_urlsafe(32)
+        set_cookie(response, DEVICE, value, DEVICE_TTL)
+        return value
+
+    def enter(request: Request, response: Response, result: tuple[State, str]) -> State:
+        state, new_token = result
+        request.state.joined_team = state.team.id
+        set_cookie(response, COOKIE, new_token, storage.SESSION_TTL)
+        return state
+
+    @app.get("/api/health")
+    def health():
+        return {"ok": True}
+
+    @app.get("/api/state")
+    def state(request: Request, response: Response, token: Token) -> State:
+        return store.state(token, device(request, response) if token else "")
+
+    @app.post("/api/teams")
+    @limiter.limit(f"{limits.teams_per_hour}/hour")
+    def create_team(
+        payload: CreateTeam, request: Request, response: Response, token: Token
+    ) -> State:
+        result = store.create_team(
+            token, device(request, response), payload.teamName, payload.name
+        )
+        return enter(request, response, result)
+
+    @app.post("/api/join")
+    @limiter.limit(f"{limits.joins_per_minute}/minute")
+    def join(
+        payload: JoinTeam, request: Request, response: Response, token: Token
+    ) -> State:
+        result = store.join_team(
+            token, device(request, response), payload.code, payload.name
+        )
+        return enter(request, response, result)
+
+    @app.post("/api/logout")
+    def logout(payload: Command, response: Response, token: Token) -> State:
+        state = store.logout(token)
+        response.delete_cookie(
+            prefix + COOKIE, path="/api", httponly=True, secure=secure, samesite="lax"
+        )
+        return state
+
+    @app.post("/api/cards")
+    @limiter.limit(f"{limits.cards_per_minute}/minute", key_func=_member_key)
+    def create_card(
+        request: Request, payload: NewCard, token: Token, expected: ExpectedRound = None
+    ) -> State:
+        return store.add_card(token, payload.text, expected)
+
+    @app.put("/api/cards/{id}/vote")
+    @limiter.limit(f"{limits.votes_per_minute}/minute", key_func=_member_key)
+    def vote(request: Request, id: ResourceId, payload: Vote, token: Token) -> State:
+        return store.vote(token, id, payload.vote)
+
+    @app.post("/api/cards/{id}/match/claim")
+    def claim_match(id: ResourceId, payload: Command, token: Token) -> dict[str, bool]:
+        return {"claimed": store.claim_match(token, id)}
+
+    @app.post("/api/members/{id}/remove")
+    def remove_member(id: ResourceId, payload: Command, token: Token) -> State:
+        return store.remove_member(token, id)
+
+    @app.post("/api/discussion")
+    def start_discussion(
+        payload: Command, token: Token, expected: ExpectedRound = None
+    ) -> State:
+        return store.start_discussion(token, expected)
+
+    @app.post("/api/rounds")
+    @limiter.limit(f"{limits.rounds_per_hour}/hour", key_func=_member_key)
+    def next_round(request: Request, payload: NextRound, token: Token) -> State:
+        return store.next_round(token, payload.round)
+
+    @app.websocket("/api/events")
+    async def events(socket: WebSocket, token: Token):
+        if not _allowed(socket, origin):
+            await socket.close(code=1008)
+            return
+        viewer = await run_in_threadpool(store.session_viewer, token)
+        if viewer is None:
+            await socket.close(code=1008)
+            return
+        await socket.accept()
+        sockets[socket] = viewer.team_id
+        try:
+            while (await socket.receive())["type"] != "websocket.disconnect":
+                pass
+        except WebSocketDisconnect:
+            pass
+        finally:
+            sockets.pop(socket, None)
+
+    static_dir = os.getenv("RETRO_STATIC_DIR")
+    if static_dir:
+        app.mount("/", StaticFiles(directory=static_dir, html=True), name="frontend")
+    return app
+
+
+app = create_app()

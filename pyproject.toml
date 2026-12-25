@@ -1,0 +1,22 @@
+[project]
+name = "retro-bordr"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi>=0.116,<1",
+  "pydantic>=2.11,<3",
+  "slowapi>=0.1.9,<0.2",
+  "sqlalchemy>=2.0,<2.1",
+  "uvicorn>=0.35,<1",
+  "websockets>=15,<17",
+]
+
+[dependency-groups]
+dev = ["httpx>=0.28,<1", "pytest>=8.4,<10", "ruff>=0.12,<1"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

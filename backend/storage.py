@@ -1,0 +1,670 @@
+"""SQLite adapter for per-team boards and browser-bound demo profiles."""
+
+import secrets
+import sqlite3
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from hashlib import sha256
+from pathlib import Path
+from time import time
+from typing import NamedTuple
+from unicodedata import normalize
+
+from sqlalchemy import (
+    URL,
+    Boolean,
+    CheckConstraint,
+    Column,
+    ForeignKey,
+    Index,
+    Integer,
+    LargeBinary,
+    MetaData,
+    String,
+    Table,
+    UniqueConstraint,
+    create_engine,
+    delete,
+    event,
+    func,
+    inspect,
+    select,
+    true,
+    update,
+)
+from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy.engine import Connection
+from sqlalchemy.pool import QueuePool
+
+from .config import Limits
+from .domain import Card, Choice, State, Team, User, snapshot
+
+SESSION_TTL = 7 * 24 * 60 * 60
+CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+metadata = MetaData()
+teams = Table(
+    "teams",
+    metadata,
+    Column("id", Integer, primary_key=True),
+    Column("name", String, nullable=False),
+    Column("code", String, nullable=False, unique=True),
+    # Insert the owner after allocating the team id, in the same transaction.
+    Column("owner_id", ForeignKey("users.id")),
+    Column("round_number", Integer, nullable=False, server_default="1"),
+    Column("forced", Boolean, nullable=False, server_default="0"),
+)
+users = Table(
+    "users",
+    metadata,
+    Column("id", Integer, primary_key=True),
+    Column("team_id", ForeignKey("teams.id"), nullable=False),
+    Column("name", String, nullable=False),
+    Column("name_key", String, nullable=False),
+    Column("device_digest", LargeBinary),
+    UniqueConstraint("team_id", "name_key"),
+    sqlite_autoincrement=True,
+)
+sessions = Table(
+    "sessions",
+    metadata,
+    Column("digest", LargeBinary, primary_key=True),
+    Column("user_id", ForeignKey("users.id"), nullable=False),
+    Column("expires", Integer, nullable=False),
+)
+cards = Table(
+    "cards",
+    metadata,
+    Column("id", Integer, primary_key=True),
+    Column("team_id", ForeignKey("teams.id"), nullable=False),
+    Column("round_number", Integer, nullable=False, server_default="1"),
+    Column("author_id", ForeignKey("users.id")),
+    Column("former_author_id", Integer),
+    Column("former_likes", Integer, nullable=False, server_default="0"),
+    Column("text", String, nullable=False),
+    Column("created_at", String, nullable=False),
+    CheckConstraint("(author_id IS NULL) != (former_author_id IS NULL)"),
+    sqlite_autoincrement=True,
+)
+votes = Table(
+    "votes",
+    metadata,
+    Column("user_id", ForeignKey("users.id"), primary_key=True),
+    Column("card_id", ForeignKey("cards.id"), primary_key=True),
+    Column("choice", String, nullable=False),
+    CheckConstraint("choice IN ('like', 'dislike')"),
+)
+card_matches = Table(
+    "card_matches",
+    metadata,
+    Column("card_id", ForeignKey("cards.id"), primary_key=True),
+    Column("claimed", Boolean, nullable=False),
+)
+Index("cards_by_round", cards.c.team_id, cards.c.round_number)
+Index("votes_by_card", votes.c.card_id)
+author_id = func.coalesce(cards.c.author_id, cards.c.former_author_id)
+
+
+class NotLoggedIn(Exception):
+    pass
+
+
+class UnknownCard(Exception):
+    pass
+
+
+class OwnCard(Exception):
+    pass
+
+
+class UnknownTeam(Exception):
+    pass
+
+
+class NameTaken(Exception):
+    pass
+
+
+class Forbidden(Exception):
+    pass
+
+
+class InvalidAction(Exception):
+    pass
+
+
+class CapacityReached(Exception):
+    def __init__(self, detail: str):
+        super().__init__(detail)
+        self.detail = detail
+
+
+class RoundChanged(Exception):
+    pass
+
+
+class UnknownMember(Exception):
+    pass
+
+
+class Viewer(NamedTuple):
+    id: int
+    team_id: int
+
+
+def _digest(token: str) -> bytes:
+    return sha256(token.encode()).digest()
+
+
+def _new_code(db: Connection) -> str:
+    # BEGIN IMMEDIATE serializes code allocation and rotation across connections.
+    while True:
+        code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(12))
+        if db.scalar(select(teams.c.id).where(teams.c.code == code)) is None:
+            return code
+
+
+def _migrate_teams(db: Connection) -> None:
+    if "code" in {column["name"] for column in inspect(db).get_columns("teams")}:
+        return
+    # Preserve the ids from the first, single-team schema.
+    db.exec_driver_sql("ALTER TABLE teams ADD COLUMN code TEXT")
+    db.exec_driver_sql("CREATE UNIQUE INDEX team_codes ON teams(code)")
+    db.exec_driver_sql(
+        "ALTER TABLE teams ADD COLUMN owner_id INTEGER REFERENCES users(id)"
+    )
+    db.exec_driver_sql("ALTER TABLE teams ADD COLUMN forced BOOLEAN NOT NULL DEFAULT 0")
+    db.exec_driver_sql("ALTER TABLE users ADD COLUMN device_digest BLOB")
+    db.exec_driver_sql("ALTER TABLE users ADD COLUMN active BOOLEAN NOT NULL DEFAULT 1")
+    for team_id in db.scalars(select(teams.c.id)).all():
+        owner_id = db.scalar(
+            select(users.c.id)
+            .where(users.c.team_id == team_id)
+            .order_by(users.c.id)
+            .limit(1)
+        )
+        db.execute(
+            update(teams)
+            .where(teams.c.id == team_id)
+            .values(code=_new_code(db), owner_id=owner_id)
+        )
+
+
+def _migrate_rounds(db: Connection) -> None:
+    # All pre-existing cards belong to their team's first round.
+    inspector = inspect(db)
+    if "round_number" not in {col["name"] for col in inspector.get_columns("teams")}:
+        db.exec_driver_sql(
+            "ALTER TABLE teams ADD COLUMN round_number INTEGER NOT NULL DEFAULT 1"
+        )
+    if "round_number" not in {col["name"] for col in inspector.get_columns("cards")}:
+        db.exec_driver_sql(
+            "ALTER TABLE cards ADD COLUMN round_number INTEGER NOT NULL DEFAULT 1"
+        )
+
+
+def _delete_profile(db: Connection, user_id: int) -> None:
+    # Keep the card and its score without accumulating inactive profiles or votes.
+    liked = select(votes.c.card_id).where(
+        votes.c.user_id == user_id, votes.c.choice == "like"
+    )
+    db.execute(
+        update(cards)
+        .where(cards.c.id.in_(liked))
+        .values(former_likes=cards.c.former_likes + 1)
+    )
+    db.execute(
+        update(cards)
+        .where(cards.c.author_id == user_id)
+        .values(author_id=None, former_author_id=user_id)
+    )
+    db.execute(delete(votes).where(votes.c.user_id == user_id))
+    db.execute(delete(sessions).where(sessions.c.user_id == user_id))
+    db.execute(delete(users).where(users.c.id == user_id))
+
+
+def _migrate_ids(db: Connection) -> None:
+    # SQLite cannot add AUTOINCREMENT in place. Rebuild inside the same write
+    # transaction so stale tabs never target a reused card or profile ID.
+    if "active" not in {col["name"] for col in inspect(db).get_columns("users")}:
+        return
+    tables = (users, cards, sessions, votes, card_matches)
+    db.exec_driver_sql("CREATE TEMP TABLE owners AS SELECT id, owner_id FROM teams")
+    db.execute(update(teams).values(owner_id=None))
+    for table in reversed(tables):
+        db.exec_driver_sql(
+            f"CREATE TEMP TABLE old_{table.name} AS SELECT * FROM {table.name}"
+        )
+        table.drop(db)
+    for table in tables:
+        table.create(db)
+        cols = ", ".join(
+            col.name
+            for col in table.c
+            if col.name not in {"former_likes", "former_author_id"}
+        )
+        db.exec_driver_sql(
+            f"INSERT INTO {table.name} ({cols}) SELECT {cols} FROM old_{table.name}"
+        )
+    db.exec_driver_sql(
+        "UPDATE teams SET owner_id=(SELECT owner_id FROM owners WHERE owners.id=teams.id)"
+    )
+    for user_id in (
+        db.exec_driver_sql("SELECT id FROM old_users WHERE active=0").scalars().all()
+    ):
+        _delete_profile(db, user_id)
+    for table in tables:
+        db.exec_driver_sql(f"DROP TABLE temp.old_{table.name}")
+    db.exec_driver_sql("DROP TABLE temp.owners")
+
+
+def _viewer(db: Connection, token: str) -> Viewer | None:
+    row = db.execute(
+        select(users.c.id, users.c.team_id)
+        .join(sessions)
+        .where(
+            sessions.c.digest == _digest(token),
+            sessions.c.expires > time(),
+        )
+    ).one_or_none()
+    return Viewer(*row) if row else None
+
+
+def _require_viewer(db: Connection, token: str) -> Viewer:
+    viewer = _viewer(db, token)
+    if viewer is None:
+        raise NotLoggedIn
+    return viewer
+
+
+def _require_owner(db: Connection, token: str) -> Viewer:
+    viewer = _require_viewer(db, token)
+    if (
+        db.scalar(select(teams.c.owner_id).where(teams.c.id == viewer.team_id))
+        != viewer.id
+    ):
+        raise Forbidden
+    return viewer
+
+
+def _current_round(db: Connection, viewer: Viewer, expected: int | None = None) -> int:
+    number = db.scalar(select(teams.c.round_number).where(teams.c.id == viewer.team_id))
+    if expected is not None and number != expected:
+        raise RoundChanged
+    return number
+
+
+def _round_cards(viewer: Viewer, number: int):
+    return (cards.c.team_id == viewer.team_id) & (cards.c.round_number == number)
+
+
+def _state(db: Connection, viewer: Viewer) -> State:
+    team = (
+        db.execute(
+            select(
+                teams.c.id,
+                teams.c.name,
+                teams.c.code,
+                teams.c.owner_id.label("ownerId"),
+                teams.c.round_number.label("round"),
+                teams.c.forced,
+            ).where(teams.c.id == viewer.team_id)
+        )
+        .mappings()
+        .one()
+    )
+    members = db.execute(
+        select(users.c.id, users.c.name)
+        .where(users.c.team_id == viewer.team_id)
+        .order_by(users.c.id)
+    )
+    scope = _round_cards(viewer, team["round"])
+    deck = (
+        db.execute(
+            select(
+                cards.c.id,
+                cards.c.text,
+                author_id.label("authorId"),
+                cards.c.former_likes,
+                cards.c.created_at.label("createdAt"),
+            )
+            .where(scope)
+            .order_by(cards.c.id)
+        )
+        .mappings()
+        .all()
+    )
+    decisions = db.execute(
+        select(votes.c.user_id, votes.c.card_id, votes.c.choice)
+        .join_from(votes, cards, cards.c.id == votes.c.card_id)
+        .join(users, users.c.id == votes.c.user_id)
+        .where(scope, users.c.team_id == viewer.team_id)
+    )
+    unclaimed = db.scalars(
+        select(card_matches.c.card_id)
+        .join(cards)
+        .where(
+            scope,
+            cards.c.author_id == viewer.id,
+            card_matches.c.claimed.is_(False),
+        )
+    )
+    return snapshot(
+        Team.model_validate(team),
+        viewer.id,
+        [User.model_validate(row) for row in members.mappings()],
+        [Card.model_validate(row) for row in deck],
+        decisions.tuples(),
+        frozenset(unclaimed),
+        former_likes={row["id"]: row["former_likes"] for row in deck},
+    )
+
+
+def _enter_team(
+    db: Connection,
+    old_token: str,
+    device: str,
+    team_id: int,
+    name: str,
+    max_members: int,
+    *,
+    creating: bool = False,
+) -> tuple[State, str]:
+    if not device:
+        raise InvalidAction
+    key = normalize("NFC", name.strip()).casefold()
+    member = db.execute(
+        select(users.c.id, users.c.device_digest).where(
+            users.c.team_id == team_id,
+            users.c.name_key == key,
+        )
+    ).one_or_none()
+    if member is not None:
+        if not member.device_digest or not secrets.compare_digest(
+            member.device_digest, _digest(device)
+        ):
+            raise NameTaken
+        user_id = member.id
+    else:
+        count = db.scalar(
+            select(func.count()).select_from(users).where(users.c.team_id == team_id)
+        )
+        if count >= max_members:
+            raise CapacityReached(
+                f"В команде нет свободных мест. Лимит участников — {max_members}. "
+                "Создатель может удалить неактивного участника."
+            )
+        user_id = db.execute(
+            insert(users).values(
+                team_id=team_id,
+                name=name.strip(),
+                name_key=key,
+                device_digest=_digest(device),
+            )
+        ).inserted_primary_key[0]
+        changed = update(teams).where(teams.c.id == team_id).values(forced=False)
+        if creating:
+            changed = changed.values(owner_id=user_id)
+        db.execute(changed)
+    token = secrets.token_urlsafe(32)
+    db.execute(
+        delete(sessions).where(
+            (sessions.c.digest == _digest(old_token)) | (sessions.c.expires <= time())
+        )
+    )
+    db.execute(
+        insert(sessions).values(
+            digest=_digest(token),
+            user_id=user_id,
+            expires=int(time()) + SESSION_TTL,
+        )
+    )
+    return _state(db, Viewer(user_id, team_id)), token
+
+
+class SQLiteBoard:
+    def __init__(self, path: str | Path, limits: Limits | None = None):
+        self.limits = limits or Limits.from_env()
+        # One connection also makes ':memory:' databases usable across worker threads.
+        self.engine = create_engine(
+            URL.create("sqlite", database=str(path)),
+            connect_args={
+                "check_same_thread": False,
+                "autocommit": sqlite3.LEGACY_TRANSACTION_CONTROL,
+                "isolation_level": None,
+            },
+            poolclass=QueuePool,
+            pool_size=1,
+            max_overflow=0,
+            hide_parameters=True,
+        )
+
+        @event.listens_for(self.engine, "connect")
+        def foreign_keys(connection, _):
+            connection.execute("PRAGMA foreign_keys=ON")
+
+    def initialize(self):
+        path = self.engine.url.database
+        if path and path != ":memory:":
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+        with self.transaction(write=True) as db:
+            first_install = not inspect(db).has_table(card_matches.name)
+            metadata.create_all(db)
+            _migrate_teams(db)
+            _migrate_rounds(db)
+            if first_install:
+                # Do not announce likes that predate the notification feature.
+                db.execute(
+                    insert(card_matches).from_select(
+                        ["card_id", "claimed"],
+                        select(votes.c.card_id, true())
+                        .where(votes.c.choice == "like")
+                        .distinct(),
+                    )
+                )
+            _migrate_ids(db)
+
+    @contextmanager
+    def transaction(self, *, write=False):
+        # Explicit BEGIN includes reads in the snapshot on all sqlite3 versions.
+        with self.engine.begin() as db:
+            db.exec_driver_sql("BEGIN IMMEDIATE" if write else "BEGIN")
+            yield db
+
+    def state(self, token: str, device: str = "") -> State:
+        with self.transaction(write=bool(device)) as db:
+            viewer = _viewer(db, token)
+            if viewer is None:
+                return State()
+            if device:
+                # Only a valid pre-migration session can bind a legacy profile.
+                db.execute(
+                    update(users)
+                    .where(
+                        users.c.id == viewer.id,
+                        users.c.team_id == viewer.team_id,
+                        users.c.device_digest.is_(None),
+                    )
+                    .values(device_digest=_digest(device))
+                )
+            return _state(db, viewer)
+
+    def session_viewer(self, token: str) -> Viewer | None:
+        with self.transaction() as db:
+            return _viewer(db, token)
+
+    def create_team(
+        self, old_token: str, device: str, team_name: str, name: str
+    ) -> tuple[State, str]:
+        with self.transaction(write=True) as db:
+            if (
+                db.scalar(select(func.count()).select_from(teams))
+                >= self.limits.max_teams
+            ):
+                raise CapacityReached(
+                    f"Достигнут лимит команд — {self.limits.max_teams}. "
+                    "Можно войти в существующую команду."
+                )
+            team_id = db.execute(
+                insert(teams).values(name=team_name, code=_new_code(db))
+            ).inserted_primary_key[0]
+            return _enter_team(
+                db,
+                old_token,
+                device,
+                team_id,
+                name,
+                self.limits.max_members,
+                creating=True,
+            )
+
+    def join_team(
+        self, old_token: str, device: str, code: str, name: str
+    ) -> tuple[State, str]:
+        normalized = "".join(code.replace("-", "").split()).upper()
+        with self.transaction(write=True) as db:
+            team_id = db.scalar(select(teams.c.id).where(teams.c.code == normalized))
+            if team_id is None:
+                raise UnknownTeam
+            return _enter_team(
+                db, old_token, device, team_id, name, self.limits.max_members
+            )
+
+    def logout(self, token: str) -> State:
+        with self.transaction(write=True) as db:
+            db.execute(delete(sessions).where(sessions.c.digest == _digest(token)))
+            return State()
+
+    def remove_member(self, token: str, user_id: int) -> State:
+        with self.transaction(write=True) as db:
+            viewer = _require_owner(db, token)
+            if user_id == viewer.id:
+                raise InvalidAction
+            if (
+                db.scalar(select(users.c.team_id).where(users.c.id == user_id))
+                != viewer.team_id
+            ):
+                raise UnknownMember
+            _delete_profile(db, user_id)
+            db.execute(
+                update(teams)
+                .where(teams.c.id == viewer.team_id)
+                .values(code=_new_code(db))
+            )
+            return _state(db, viewer)
+
+    def next_round(self, token: str, expected: int) -> State:
+        with self.transaction(write=True) as db:
+            viewer = _require_owner(db, token)
+            # Only one tab can advance from a given round. The invitation and
+            # membership belong to the team and survive the transition.
+            result = db.execute(
+                update(teams)
+                .where(teams.c.id == viewer.team_id, teams.c.round_number == expected)
+                .values(round_number=expected + 1, forced=False)
+            )
+            if result.rowcount != 1:
+                raise RoundChanged
+            # Include any older rounds left by previous versions of this team.
+            scope = cards.c.team_id == viewer.team_id
+            ids = select(cards.c.id).where(scope)
+            db.execute(delete(votes).where(votes.c.card_id.in_(ids)))
+            db.execute(delete(card_matches).where(card_matches.c.card_id.in_(ids)))
+            db.execute(delete(cards).where(scope))
+            return _state(db, viewer)
+
+    def start_discussion(self, token: str, expected: int | None = None) -> State:
+        with self.transaction(write=True) as db:
+            viewer = _require_owner(db, token)
+            number = _current_round(db, viewer, expected)
+            exists = select(cards.c.id).where(_round_cards(viewer, number)).exists()
+            if not db.scalar(select(exists)):
+                raise InvalidAction
+            db.execute(
+                update(teams).where(teams.c.id == viewer.team_id).values(forced=True)
+            )
+            return _state(db, viewer)
+
+    def add_card(self, token: str, text: str, expected: int | None = None) -> State:
+        with self.transaction(write=True) as db:
+            viewer = _require_viewer(db, token)
+            number = _current_round(db, viewer, expected)
+            count = db.scalar(
+                select(func.count())
+                .select_from(cards)
+                .where(_round_cards(viewer, number))
+            )
+            if count >= self.limits.max_cards:
+                raise CapacityReached(
+                    f"Достигнут лимит карточек в этом раунде — {self.limits.max_cards}. "
+                    "Создатель может начать следующий раунд."
+                )
+            db.execute(
+                insert(cards).values(
+                    team_id=viewer.team_id,
+                    round_number=number,
+                    author_id=viewer.id,
+                    text=text,
+                    created_at=datetime.now(UTC).isoformat(),
+                )
+            )
+            db.execute(
+                update(teams).where(teams.c.id == viewer.team_id).values(forced=False)
+            )
+            return _state(db, viewer)
+
+    def vote(self, token: str, card_id: int, choice: Choice) -> State:
+        with self.transaction(write=True) as db:
+            viewer = _require_viewer(db, token)
+            author = db.scalar(
+                select(author_id).where(
+                    cards.c.id == card_id,
+                    _round_cards(viewer, _current_round(db, viewer)),
+                )
+            )
+            if author is None:
+                raise UnknownCard
+            if author == viewer.id:
+                raise OwnCard
+            db.execute(
+                insert(votes)
+                .values(user_id=viewer.id, card_id=card_id, choice=choice)
+                .on_conflict_do_update(
+                    index_elements=["user_id", "card_id"], set_={"choice": choice}
+                )
+            )
+            if choice == "like":
+                db.execute(
+                    insert(card_matches)
+                    .values(card_id=card_id, claimed=False)
+                    .on_conflict_do_nothing()
+                )
+            return _state(db, viewer)
+
+    def claim_match(self, token: str, card_id: int) -> bool:
+        with self.transaction(write=True) as db:
+            viewer = _require_viewer(db, token)
+            own_card = select(cards.c.former_likes).where(
+                cards.c.id == card_id,
+                _round_cards(viewer, _current_round(db, viewer)),
+                cards.c.author_id == viewer.id,
+            )
+            former_likes = db.scalar(own_card)
+            if former_likes is None:
+                raise UnknownCard
+            # Recheck at claim time: the last like might have been withdrawn.
+            has_like = (
+                select(votes.c.card_id)
+                .where(votes.c.card_id == card_id, votes.c.choice == "like")
+                .exists()
+            )
+            result = db.execute(
+                update(card_matches)
+                .where(
+                    card_matches.c.card_id == card_id,
+                    card_matches.c.claimed.is_(False),
+                    true() if former_likes else has_like,
+                )
+                .values(claimed=True)
+            )
+            return result.rowcount == 1

@@ -1,0 +1,117 @@
+export type Choice = 'like' | 'dislike'
+export interface User {
+  id: number
+  name: string
+}
+export interface Member extends User {
+  remaining: number
+}
+export interface Card {
+  id: number
+  text: string
+  authorId: number
+  createdAt: string
+  vote: Choice | null
+  likes: number | null
+}
+export interface Team {
+  id: number
+  name: string
+  code: string
+  ownerId: number
+  round: number
+  forced: boolean
+}
+export interface Snapshot {
+  team: Team | null
+  me: User | null
+  members: Member[]
+  cards: Card[]
+  pendingMatchIds: number[]
+  ready: boolean
+}
+
+export type TeamState = Snapshot & { team: Team; me: User }
+export type Action =
+  | { kind: 'teams'; teamName: string; name: string }
+  | { kind: 'join'; code: string; name: string }
+  | { kind: 'logout' }
+  | { kind: 'remove'; id: number }
+  | { kind: 'discussion' }
+  | { kind: 'rounds'; round: number }
+  | { kind: 'cards'; text: string }
+  | { kind: 'vote'; id: number; vote: Choice }
+
+export async function request(action?: Action, state?: Snapshot): Promise<Snapshot> {
+  if (!action) return json('state', 'GET')
+  if (action.kind === 'vote') {
+    return json('cards/' + action.id + '/vote', 'PUT', { vote: action.vote }, state)
+  }
+  if (action.kind === 'remove') {
+    return json('members/' + action.id + '/remove', 'POST', {}, state)
+  }
+  const { kind, ...body } = action
+  return json(kind, 'POST', body, state)
+}
+
+export async function claimMatch(id: number, state: TeamState): Promise<boolean> {
+  const result = await json<{ claimed: boolean }>('cards/' + id + '/match/claim', 'POST', {}, state)
+  return result.claimed
+}
+
+async function json<T>(
+  path: string,
+  method: 'GET' | 'PUT' | 'POST',
+  payload?: object,
+  state?: Snapshot,
+): Promise<T> {
+  const headers = new Headers({ 'Content-Type': 'application/json' })
+  if (state?.team && state.me) {
+    headers.set('X-Team-Id', String(state.team.id))
+    headers.set('X-User-Id', String(state.me.id))
+    if (path === 'cards' || path === 'discussion') headers.set('X-Round', String(state.team.round))
+  }
+  const response = await fetch('/api/' + path, {
+    method,
+    headers,
+    body: JSON.stringify(payload),
+    cache: 'no-store',
+    signal: AbortSignal.timeout(8000),
+  })
+  if (!response.ok) {
+    const body = await response.json().catch(() => null)
+    if (typeof body?.detail === 'string') throw Error(body.detail)
+    throw Error('Не удалось сохранить изменения. Попробуйте ещё раз.')
+  }
+  return response.json()
+}
+
+// An event invalidates the snapshot. Only the API returns personalised votes.
+export function listen(refresh: () => void) {
+  let socket: WebSocket
+  let timer: number
+  let stopped = false
+  function connect() {
+    const url = new URL('/api/events', location.href)
+    url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
+    socket = new WebSocket(url)
+    socket.onopen = refresh
+    socket.onmessage = refresh
+    socket.onclose = (event) => {
+      if (!stopped && event.code === 1008) refresh()
+      if (!stopped) timer = window.setTimeout(connect, 3000)
+    }
+  }
+  connect()
+  window.addEventListener('focus', refresh)
+  const poll = window.setInterval(() => {
+    if (document.visibilityState === 'visible') refresh()
+  }, 15000)
+  return () => {
+    stopped = true
+    clearTimeout(timer)
+    clearInterval(poll)
+    window.removeEventListener('focus', refresh)
+    socket.close()
+  }
+}
