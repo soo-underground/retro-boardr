@@ -3,6 +3,7 @@ services:
     build: .
     environment:
       RETRO_PUBLIC_URL: ${RETRO_PUBLIC_URL:-http://127.0.0.1:${RETRO_PORT:-8080}}
+      RETRO_LEGACY_URL:
       FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-}
       RETRO_MAX_TEAMS:
       RETRO_MAX_MEMBERS:

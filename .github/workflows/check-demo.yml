@@ -6,10 +6,14 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 2
+    strategy:
+      fail-fast: false
+      matrix:
+        host: [retro-boardr.up.railway.app, retro-bordr.up.railway.app]
     steps:
       - name: Check HTTPS, frontend assets and guest access
         env:
-          DEMO_URL: https://retro-bordr.up.railway.app
+          DEMO_URL: https://${{ matrix.host }}
         run: |
           python3 - <<'PY'
           import json
@@ -21,6 +25,11 @@ jobs:
               url = os.environ["DEMO_URL"] + path
               with urlopen(url, timeout=30) as response:
                   assert response.status == 200 and response.url == url
+                  if path == "/":
+                      policy = response.headers["Content-Security-Policy"]
+                      ws = os.environ["DEMO_URL"].replace("https://", "wss://")
+                      assert f"connect-src 'self' {ws}" in policy
+                      assert "frame-ancestors https://web.telegram.org;" in policy
                   print(response.status, path)
                   return response.read()
 

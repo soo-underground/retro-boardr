@@ -5,6 +5,7 @@ from starlette.websockets import WebSocketDisconnect
 from backend.main import create_app
 
 ORIGIN = "https://board.example.org"
+LEGACY = "https://old.example.org"
 EVENTS = "wss://board.example.org/api/events"
 TEAM = {"teamName": "Север", "name": "Искра"}
 EMBED = {"X-Retro-Embed": "telegram"}
@@ -13,14 +14,19 @@ TELEGRAM_WEB = "https://web.telegram.org"
 
 
 @pytest.fixture
-def public_app(monkeypatch, tmp_path):
+def public_db(monkeypatch, tmp_path):
     static = tmp_path / "dist"
     (static / "assets").mkdir(parents=True)
     (static / "index.html").write_text("<title>Retro</title>", encoding="utf-8")
     (static / "assets/app.js").write_text("export {};", encoding="utf-8")
     monkeypatch.setenv("RETRO_STATIC_DIR", str(static))
     monkeypatch.setenv("RETRO_PUBLIC_URL", ORIGIN)
-    return create_app(tmp_path / "test.db")
+    return tmp_path / "test.db"
+
+
+@pytest.fixture
+def public_app(public_db):
+    return create_app(public_db)
 
 
 @pytest.mark.parametrize(
@@ -36,6 +42,90 @@ def test_public_url_requires_a_single_https_origin(monkeypatch, tmp_path, url):
     monkeypatch.setenv("RETRO_PUBLIC_URL", url)
     with pytest.raises(ValueError):
         create_app(tmp_path / "test.db")
+
+
+@pytest.mark.parametrize(
+    ("primary", "legacy"),
+    [
+        ("", LEGACY),
+        ("http://127.0.0.1:8080", LEGACY),
+        (ORIGIN, "http://localhost:8080"),
+        (ORIGIN, "http://old.example.org"),
+        (ORIGIN, f"{LEGACY}/path"),
+        (ORIGIN, f"{LEGACY}?q=x"),
+        (ORIGIN, "https://*.example.org"),
+        (ORIGIN, f"{LEGACY},https://third.example.org"),
+    ],
+)
+def test_legacy_url_requires_two_valid_https_origins(
+    monkeypatch, tmp_path, primary, legacy
+):
+    monkeypatch.delenv("RAILWAY_PUBLIC_DOMAIN", raising=False)
+    monkeypatch.setenv("RETRO_PUBLIC_URL", primary)
+    monkeypatch.setenv("RETRO_LEGACY_URL", legacy)
+    with pytest.raises(ValueError):
+        create_app(tmp_path / "test.db")
+
+
+def test_empty_legacy_url_keeps_only_the_primary_domain(monkeypatch, public_db):
+    monkeypatch.setenv("RETRO_LEGACY_URL", "")
+    with TestClient(create_app(public_db), base_url=ORIGIN) as client:
+        assert client.get("/").is_success
+        assert client.get(f"{LEGACY}/api/state").status_code == 403
+
+
+@pytest.mark.parametrize("site,other", [(ORIGIN, LEGACY), (LEGACY, ORIGIN)])
+def test_both_domains_isolate_sessions_origins_and_websockets(
+    monkeypatch, public_db, site, other
+):
+    monkeypatch.setenv("RETRO_LEGACY_URL", f"{LEGACY}:443/")
+    same = {"Origin": site}
+    ws = site.replace("https://", "wss://")
+    with TestClient(create_app(public_db), base_url=site) as client:
+        page = client.get("/").raise_for_status()
+        policy = page.headers["content-security-policy"]
+        connect = [
+            item.strip()
+            for item in policy.split(";")
+            if item.strip().startswith("connect-src ")
+        ]
+        assert connect == [f"connect-src 'self' {ws}"]
+        result = client.post("/api/teams", headers=same, json=TEAM).raise_for_status()
+        assert set(result.cookies) == {"retro_session", "retro_device"}
+        assert all(c.secure and not c.domain_specified for c in result.cookies.jar)
+        assert client.get("/api/state").json()["me"] == result.json()["me"]
+        guest = client.get(f"{other}/api/state").raise_for_status().json()
+        assert guest["me"] is None
+        mismatched = client.get("/api/state", headers={"Origin": other})
+        assert mismatched.status_code == 403
+        assert client.get("https://third.example.org/api/state").status_code == 403
+
+        for headers in (
+            {"Origin": other},
+            {},
+            {"Origin": "https://third.example.org"},
+            {"Host": "third.example.org", **same},
+        ):
+            assert (
+                client.post("/api/logout", headers=headers, json={}).status_code == 403
+            )
+            with (
+                pytest.raises(WebSocketDisconnect) as error,
+                client.websocket_connect(f"{ws}/api/events", headers=headers),
+            ):
+                pytest.fail("Accepted websocket without a matching origin")
+            assert error.value.code == 1008
+
+        # A separate session on the other domain still sees the same board.
+        invite = {"code": result.json()["team"]["code"], "name": "Облако"}
+        with client.websocket_connect(f"{ws}/api/events", headers=same) as socket:
+            joined = client.post(
+                f"{other}/api/join", headers={"Origin": other}, json=invite
+            ).raise_for_status()
+            assert socket.receive_text() == "changed"
+        assert client.get("/api/state").json()["me"] == result.json()["me"]
+        assert client.get(f"{other}/api/state").json()["me"] == joined.json()["me"]
+        assert joined.json()["me"] != result.json()["me"]
 
 
 def test_railway_domain_enables_https_and_websocket(monkeypatch, tmp_path):

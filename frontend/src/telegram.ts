@@ -68,10 +68,17 @@ function launch() {
 
 export const mini = launch()
 
-// The public bot points to one installation. Never route a self-hosted team's
-// invitation to another installation.
+// Both public hosts share a board. Other installations keep their own origin and bot.
+const publicOrigin = 'https://retro-boardr.up.railway.app'
+const invitationOrigin = location.origin === 'https://retro-bordr.up.railway.app'
+  ? publicOrigin : location.origin
+
+export function browserInvitation(code: string) {
+  return invitationOrigin + '/#invite=' + encodeURIComponent(code)
+}
+
 export function telegramInvitation(code: string, bot?: string) {
-  if (!bot && location.origin === 'https://retro-bordr.up.railway.app') bot = 'retro_bordr_bot'
+  if (!bot && invitationOrigin === publicOrigin) bot = 'retro_bordr_bot'
   if (!bot || !/^[a-zA-Z0-9_]+$/.test(bot)) return
   return 'https://t.me/' + bot + '?startapp' + (code ? '=' + encodeURIComponent(code) : '')
 }

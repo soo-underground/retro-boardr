@@ -97,12 +97,17 @@ class Subscription(Command):
     initData: SecretStr | None = Field(default=None, max_length=8192)
 
 
-def _origin() -> str:
-    value = os.getenv("RETRO_PUBLIC_URL", "").strip().rstrip("/").lower()
-    if not value and (domain := os.getenv("RAILWAY_PUBLIC_DOMAIN", "").strip()):
-        value = f"https://{domain.lower()}"
+def _origin(name: str) -> str:
+    value = os.getenv(name, "").strip()
+    if (
+        not value
+        and name == "RETRO_PUBLIC_URL"
+        and (domain := os.getenv("RAILWAY_PUBLIC_DOMAIN", "").strip())
+    ):
+        value = f"https://{domain}"
     if not value:
         return ""
+    value = value.removesuffix("/").lower()
     parsed = urlsplit(value)
     if (
         not re.fullmatch(r"https?://[a-z0-9.-]+(:[0-9]{1,5})?", value)
@@ -113,31 +118,31 @@ def _origin() -> str:
         )
         or parsed.port == 0
     ):
-        raise ValueError(
-            "RETRO_PUBLIC_URL must be a single HTTPS origin or local HTTP origin"
-        )
+        raise ValueError(f"{name} must be a single HTTPS origin or local HTTP origin")
     if (parsed.scheme, parsed.port) in {("https", 443), ("http", 80)}:
         return f"{parsed.scheme}://{parsed.hostname}"
     return value
 
 
-def _allowed(request: HTTPConnection, origin: str) -> bool:
+def _request_origin(request: HTTPConnection, origins: dict[str, str]) -> str | None:
+    """Match the exact origin of this host. Local development uses an empty origin."""
     host = request.headers.get("host", "").lower()
     source = request.headers.get("origin")
-    if origin:
-        if host != urlsplit(origin).netloc:
-            return False
+    origin = origins.get(host, "")
+    if origins:
+        if not origin:
+            return None
     elif (
         host not in LOCAL_HOSTS
         or not request.client
         or request.client.host not in ("127.0.0.1", "::1")
     ):
-        return False
+        return None
     if source is None:
-        return request.scope.get("method") == "GET"
-    return (
-        source == origin if origin else source in {f"http://{h}" for h in LOCAL_HOSTS}
-    )
+        return origin if request.scope.get("method") == "GET" else None
+    if origin:
+        return origin if source == origin else None
+    return "" if source in {f"http://{h}" for h in LOCAL_HOSTS} else None
 
 
 def _telegram_source(request: Request) -> bool:
@@ -243,8 +248,12 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     limiter = Limiter(
         key_func=get_remote_address, key_style="endpoint", storage_uri="memory://"
     )
-    origin = _origin()
-    secure = origin.startswith("https://")
+    public = _origin("RETRO_PUBLIC_URL")
+    legacy = _origin("RETRO_LEGACY_URL")
+    secure = public.startswith("https://")
+    if legacy and not (secure and legacy.startswith("https://")):
+        raise ValueError("RETRO_LEGACY_URL requires two HTTPS origins")
+    origins = {urlsplit(url).netloc: url for url in (public, legacy) if url}
     sockets: dict[WebSocket, int] = {}
 
     @asynccontextmanager
@@ -268,8 +277,8 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     # Browser cookies are shared across ports. Keep the local demo, dev database
     # and local Compose service from overwriting each other's session.
     prefix = ""
-    if origin and not secure:
-        prefix = f"port{urlsplit(origin).port or 80}_"
+    if public and not secure:
+        prefix = f"port{urlsplit(public).port or 80}_"
     elif store.engine.url.database == ":memory:":
         prefix = "demo_"
     app.state.cookie_prefix = prefix
@@ -289,7 +298,8 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     async def same_origin(request: Request, call_next):
         if request.url.path == "/api/health" and request.method == "GET":
             return await call_next(request)
-        if not _allowed(request, origin):
+        origin = _request_origin(request, origins)
+        if origin is None:
             return _error(403, "Недопустимый адрес приложения.")
         if request.url.path.startswith("/api/telegram/") and not bot_token:
             return _error(404, "Подключение Telegram пока недоступно.")
@@ -599,7 +609,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
 
     @app.websocket("/api/events")
     async def events(socket: WebSocket, token: Token):
-        if not _allowed(socket, origin):
+        if _request_origin(socket, origins) is None:
             await socket.close(code=1008)
             return
         viewer = await run_in_threadpool(store.session_viewer, token)

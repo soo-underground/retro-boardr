@@ -16,7 +16,7 @@ import {
 } from 'lucide-react'
 import type { Action, Member, TeamState } from './api'
 import type { Controls } from './useBoard'
-import { mini, shareInvitation, telegramInvitation } from './telegram'
+import { browserInvitation, mini, shareInvitation, telegramInvitation } from './telegram'
 import { Reminder, TelegramProfile } from './TelegramProfile'
 import './welcome.css'
 
@@ -70,7 +70,7 @@ function Invitation({ state }: { state: TeamState }) {
   const [copyState, setCopyState] = useState<'copied' | 'manual'>()
   const telegram = telegramInvitation(state.team.code, state.telegram?.bot)
   const [useTelegram, setUseTelegram] = useState(Boolean(mini && telegram))
-  const link = useTelegram && telegram ? telegram : location.origin + '/#invite=' + state.team.code
+  const link = useTelegram && telegram ? telegram : browserInvitation(state.team.code)
 
   async function copyLink() {
     try {
