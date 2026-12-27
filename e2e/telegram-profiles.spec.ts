@@ -17,6 +17,14 @@ function telegramLink(page: Page) {
   return page.getByRole('link', { name: 'Открыть в Telegram', exact: true })
 }
 
+async function expectIntro(page: Page) {
+  await expect(page.getByRole('heading', { level: 1, name: 'Ретро уже идёт. А созвон точно нужен?' })).toBeVisible()
+  await expect(page.getByText(
+    'Собирайте темы в течение спринта, свайпайте карточки коллег и встречайтесь, только когда есть что обсудить.',
+    { exact: true },
+  )).toBeVisible()
+}
+
 async function createTeam(page: Page, mini = false) {
   await page.getByLabel('Название команды').fill('Причал')
   await page.getByLabel('Имя или ник').fill('Парус')
@@ -203,6 +211,7 @@ test('ссылка на Telegram в браузере учитывает код �
   const link = telegramLink(page)
   const start = 'https://t.me/retro_test_bot?startapp'
   await page.goto('/')
+  await expectIntro(page)
   await expect(link).toHaveAttribute('href', start)
   await expect(link).toHaveAttribute('rel', 'noreferrer')
   await createTeam(page)
@@ -221,6 +230,7 @@ test('ссылка на Telegram в браузере учитывает код �
 
   await page.goto('/#invite=' + code)
   await expect(page.locator('.invite-team')).toContainText('Причал')
+  await expectIntro(page)
   await expect(link).toHaveAttribute('href', start + '=' + code)
   await page.goto('/#invite=' + 'A'.repeat(12))
   await expect(page.getByRole('alert')).toContainText('Команда не найдена')
@@ -292,7 +302,7 @@ test('по приглашению в Mini App можно попробовать 
     expect(response.request().method()).toBe('POST')
     expect(response.request().postDataJSON()).toEqual({ code })
     expect(await response.json()).toEqual({ teamName: 'Причал' })
-    await expect(page.getByRole('heading', { level: 1, name: 'А сегодня ретро точно нужно?' })).toBeVisible()
+    await expectIntro(page)
     await expect(page.getByRole('heading', { name: 'Вас пригласили на ретро' })).toBeVisible()
     await expect(page.getByText(/Мы привяжем ваш Telegram к команде/)).toBeVisible()
     await expect(page.getByRole('main')).toContainText('Причал')

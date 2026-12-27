@@ -40,15 +40,18 @@ function Intro({ onTry, busy, invited }: { onTry: () => void; busy: boolean; inv
   return (
     <section className="intro" aria-labelledby="headline">
       <h1 id="headline">
-        А сегодня ретро <span>точно нужно?</span>
+        Ретро уже идёт. <span>А созвон точно нужен?</span>
       </h1>
+      <p className="intro-lead">
+        Собирайте темы в течение спринта, свайпайте карточки коллег и встречайтесь, только когда есть что обсудить.
+      </p>
       <ul className="benefits">
         <li>
           <span className="tint1">
             <PencilLine />
           </span>
           <div>
-            <strong>Собирайте темы весь спринт</strong>
+            <strong>Проблемы, идеи и удачи</strong>
             <p>Что мешало, что получилось и что хочется улучшить.</p>
           </div>
         </li>
@@ -66,7 +69,7 @@ function Intro({ onTry, busy, invited }: { onTry: () => void; busy: boolean; inv
             <ListChecks />
           </span>
           <div>
-            <strong>Нет общих тем? Пропустите ретро</strong>
+            <strong>Нет общих тем? Можно без созвона</strong>
             <p>Если проблемы и идеи остались без лайков, можно просто порадоваться успехам.</p>
           </div>
         </li>

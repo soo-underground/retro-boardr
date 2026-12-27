@@ -1494,9 +1494,11 @@ textarea {
 }
 .intro {
   justify-self: start;
+  width: 100%;
+  container-type: inline-size;
 }
 .intro h1 {
-  font-size: clamp(41px, 4.8vw, 64px);
+  font-size: clamp(26px, 9.2cqi, 54px);
   line-height: 1.08;
   letter-spacing: -0.043em;
   font-weight: 780;
@@ -1518,8 +1520,15 @@ textarea {
   border-top: 0.085em solid light-dark(#ff9675, #ffac92);
   transform: rotate(-1.6deg);
 }
+.intro-lead {
+  margin-top: 30px;
+  font-size: 19px;
+  line-height: 1.45;
+  color: var(--subtle);
+  text-wrap: balance;
+}
 .benefits {
-  margin: 48px 0 34px;
+  margin: 30px 0 34px;
   padding: 0;
   display: grid;
   gap: 23px;
@@ -1623,14 +1632,18 @@ textarea {
   }
   .intro h1 {
     text-align: center;
-    font-size: clamp(32px, 8.8vw, 46px);
   }
   .intro h1 span {
     margin-inline: auto;
   }
+  .intro-lead {
+    margin-top: 20px;
+    font-size: clamp(14px, 4cqi, 17px);
+    text-align: center;
+  }
   .benefits {
     gap: 11px;
-    margin: 27px auto 18px;
+    margin: 18px auto;
     width: fit-content;
   }
   .benefits li {
@@ -1672,10 +1685,7 @@ textarea {
     padding-block: 6px 12px;
   }
   .invited .intro h1 {
-    font-size: 28px;
-  }
-  .invited .benefits {
-    margin-top: 20px;
+    font-size: min(9.2cqi, 30px);
   }
   .invited .login p {
     font-size: 14px;
