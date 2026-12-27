@@ -317,7 +317,7 @@ function Header({ children }: { children?: ReactNode }) {
       <div className="nav">
         <div className="wordmark">
           <img src={mark} alt="" />
-          <span>retro-bordr</span>
+          <span>retro-boardr</span>
           <small>ретро с тиндер-механикой</small>
         </div>
         <div className="menu">
@@ -424,7 +424,7 @@ function App() {
 
 const Stats = lazy(() => import('./Stats'))
 const isStats = location.pathname === '/stats'
-if (isStats) document.title = 'Статистика · retro-bordr'
+if (isStats) document.title = 'Статистика · retro-boardr'
 if (mini) {
   ready()
   recordPageEvent(mini.invite ? 'tg_invite' : 'tg_open')

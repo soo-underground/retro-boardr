@@ -1,4 +1,4 @@
-# retro-bordr
+# retro-boardr
 
 Пользовательский интерфейс на русском. Стек — Python, FastAPI, SQLAlchemy, SQLite, React и TypeScript.
 

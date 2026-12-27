@@ -15,13 +15,13 @@ const inputs = [
   'pyproject.toml', 'uv.lock', '.python-version', 'package.json',
   'package-lock.json', 'tsconfig.json', 'vite.config.mjs',
 ]
-const dir = mkdtempSync(join(tmpdir(), 'retro-bordr-'))
+const dir = mkdtempSync(join(tmpdir(), 'retro-boardr-'))
 try {
   const archive = execFileSync('git', ['archive', commit, '--', ...inputs], { maxBuffer: 32 * 1024 * 1024 })
   execFileSync('tar', ['-xf', '-', '-C', dir], { input: archive })
   console.log(`Публикую коммит ${commit.slice(0, 12)}. Незакоммиченные правки останутся на компьютере.`)
-  railway('up', dir, '--path-as-root', '--service', 'retro-bordr', '--environment', 'production',
-    '--message', `retro-bordr ${commit.slice(0, 12)}`)
+  railway('up', dir, '--path-as-root', '--service', 'retro-boardr', '--environment', 'production',
+    '--message', `retro-boardr ${commit.slice(0, 12)}`)
 } finally {
   rmSync(dir, { recursive: true, force: true })
 }

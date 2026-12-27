@@ -72,7 +72,7 @@ export function BrowserTransfer({
 
   return compact ? transfer : (
     <details className="transfer telegram-entry">
-      <summary>Уже пользовались retro-bordr в браузере?</summary>
+      <summary>Уже пользовались retro-boardr в браузере?</summary>
       <small>Чтобы войти с теми же правами, получите код в разделе «Профиль Telegram» на доске в браузере.</small>
       {transfer}
     </details>

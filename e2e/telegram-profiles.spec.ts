@@ -310,7 +310,7 @@ test('код из браузера связывает профиль, котор
   await page.goto('about:blank')
   await page.context().clearCookies({ name: /retro_session$/ })
   await app.launch()
-  const transfer = page.getByText('Уже пользовались retro-bordr в браузере?', { exact: true })
+  const transfer = page.getByText('Уже пользовались retro-boardr в браузере?', { exact: true })
   await expect(transfer).toBeVisible()
   await expect(button(page, 'У меня есть код привязки')).toBeHidden()
   await transfer.click()

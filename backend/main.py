@@ -262,7 +262,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
                     await sender
             store.engine.dispose()
 
-    app = FastAPI(title="retro-bordr", lifespan=lifespan, openapi_url=None)
+    app = FastAPI(title="retro-boardr", lifespan=lifespan, openapi_url=None)
     app.state.limiter = limiter
     app.state.secure = secure
     # Browser cookies are shared across ports. Keep the local demo, dev database

@@ -26,7 +26,7 @@ jobs:
 
           assert json.loads(get("/api/health")) == {"ok": True}
           html = get("/").decode()
-          assert "retro-bordr" in html
+          assert "retro-boardr" in html
           icon = re.search(r'<link rel="icon" href="\.?(/assets/mark-[\w-]+\.png)"', html)
           assert icon and get(icon.group(1)).startswith(b"\x89PNG\r\n\x1a\n")
           for extension in ("js", "css"):

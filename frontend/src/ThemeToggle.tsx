@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useState } from 'react'
 import { Moon, Sun } from 'lucide-react'
 import { mini } from './telegram'
 
-const key = 'retro-bordr.theme'
+const key = 'retro-boardr.theme'
 const system = window.matchMedia('(prefers-color-scheme: dark)')
 const root = document.documentElement
 

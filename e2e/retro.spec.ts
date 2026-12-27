@@ -3,7 +3,7 @@ import { playDemo } from './demo'
 
 async function checkHeader(page: Page) {
   const header = page.getByRole('banner')
-  await expect(header.getByText('retro-bordr', { exact: true })).toBeVisible()
+  await expect(header.getByText('retro-boardr', { exact: true })).toBeVisible()
   await expect(header.getByText('ретро с тиндер-механикой', { exact: true })).toBeVisible()
   await expect(header.getByRole('button', { name: /Включить .* тему/ })).toBeInViewport()
   expect(await header.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
@@ -106,6 +106,16 @@ test('тема следует системе до ручного выбора и
   await page.reload()
   await expect(dark).toBeVisible()
   await expect(panel).not.toHaveCSS('background-color', night)
+})
+
+test('после переименования прежняя тема сохраняется до нового выбора', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'light' })
+  await page.addInitScript(() => localStorage.setItem('retro-bordr.theme', 'dark'))
+  await page.goto('/')
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+  await page.getByRole('button', { name: 'Включить светлую тему' }).click()
+  await page.reload()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
 })
 
 test('переключатель работает при запрете локального хранилища', async ({ page }) => {
@@ -282,7 +292,7 @@ test('двое участников голосуют и видят одну до
     const errors: string[] = []
     for (const page of [a, b]) page.on('pageerror', (e) => errors.push(e.message))
     await a.goto('/')
-    await expect(a).toHaveTitle('retro-bordr — ретро с тиндер-механикой')
+    await expect(a).toHaveTitle('retro-boardr — ретро с тиндер-механикой')
     await checkHeader(a)
     await expect(a.getByRole('heading', { name: 'Ретро команды' })).toBeVisible()
     await preview(a, 'login')
