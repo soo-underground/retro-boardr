@@ -1,4 +1,4 @@
-import { embedded, mini } from './telegram'
+import { embedded, mini, requestWriteAccess } from './telegram'
 
 export type Choice = 'like' | 'dislike'
 export const categoryOrder = ['problem', 'idea', 'good'] as const
@@ -8,6 +8,7 @@ type PageEvent = SiteEvent | 'tg_open' | 'tg_invite'
 export type Metric =
   | SiteEvent | 'teams' | 'joined' | 'cards' | 'likes' | 'matches' | 'rounds' | 'first' | 'repeat'
   | 'tg_opens' | 'tg_invites' | 'tg_teams' | 'tg_members' | 'tg_demo_started' | 'tg_demo_finished'
+  | 'tg_links' | 'tg_subscriptions' | 'tg_reminders' | 'tg_sent'
 type Counts = Record<Metric, number>
 export interface Report {
   days: (Counts & { date: string })[]
@@ -73,6 +74,7 @@ export interface Team {
 export interface Snapshot {
   team: Team | null
   me: User | null
+  telegram: { bot: string; linked: boolean; enabled: boolean } | null
   members: Member[]
   cards: Card[]
   pendingMatchIds: number[]
@@ -90,6 +92,11 @@ export type Action =
   | { kind: 'rounds'; round: number }
   | { kind: 'cards'; text: string; category: Category }
   | { kind: 'vote'; id: number; vote: Choice }
+  | { kind: 'telegram/restore'; teamId: number }
+  | { kind: 'telegram/link' }
+  | { kind: 'telegram/redeem'; code: string }
+  | { kind: 'telegram/unlink' }
+  | { kind: 'telegram/notifications'; enabled: boolean }
 
 export async function request(action?: Action, state?: Snapshot): Promise<Snapshot> {
   if (!action) return json('state', 'GET')
@@ -100,7 +107,31 @@ export async function request(action?: Action, state?: Snapshot): Promise<Snapsh
     return json('members/' + action.id + '/remove', 'POST', {}, state)
   }
   const { kind, ...body } = action
+  const enable = action.kind === 'telegram/notifications' && action.enabled
+  if (enable) await requestWriteAccess()
+  if (
+    enable || kind === 'telegram/restore' || kind === 'telegram/link' || kind === 'telegram/redeem'
+  ) {
+    return json(kind, 'POST', { ...body, initData: mini?.initData }, state)
+  }
   return json(kind, 'POST', body, state)
+}
+
+export interface TelegramProfiles {
+  profiles: { teamId: number; teamName: string; name: string }[]
+  avatar: string | null
+}
+
+export function telegramProfiles(state: Snapshot) {
+  return json<TelegramProfiles>('telegram/profiles', 'POST', { initData: mini?.initData }, state)
+}
+
+export function telegramCode(state: TeamState) {
+  return json<{ code: string; expiresIn: number }>('telegram/code', 'POST', {}, state)
+}
+
+export function remind(state: TeamState) {
+  return json<{ queued: number }>('telegram/remind', 'POST', { round: state.team.round }, state)
 }
 
 export async function claimMatch(id: number, state: TeamState): Promise<boolean> {
@@ -125,6 +156,7 @@ async function json<T>(
   const response = await fetch('/api/' + path, {
     method,
     headers,
+    redirect: 'error',
     body: JSON.stringify(payload),
     cache: 'no-store',
     signal: AbortSignal.timeout(8000),

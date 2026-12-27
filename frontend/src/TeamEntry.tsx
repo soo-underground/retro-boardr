@@ -10,8 +10,9 @@ import {
   UsersRound,
 } from 'lucide-react'
 import { SoloDemo } from './SoloDemo'
-import { recordPageEvent } from './api'
+import { recordPageEvent, type Snapshot } from './api'
 import { mini } from './telegram'
+import { TelegramEntry } from './TelegramProfile'
 import type { Controls } from './useBoard'
 import crew from './crew.svg'
 
@@ -86,11 +87,13 @@ type Props = Controls & {
   invite: string
   dismiss: () => void
   clearError: () => void
-  currentTeam?: string
+  state: Snapshot
   focusTeam?: boolean
 }
 
-export function TeamEntry({ send, busy, invite, dismiss, clearError, currentTeam, focusTeam }: Props) {
+export function TeamEntry({ send, busy, invite, dismiss, clearError, state, focusTeam }: Props) {
+  const currentTeam = state.team?.name
+  const showTelegram = mini?.initData && state.telegram
   useEffect(() => {
     if (!invite) recordPageEvent('landing')
   }, [invite])
@@ -99,6 +102,7 @@ export function TeamEntry({ send, busy, invite, dismiss, clearError, currentTeam
   const [name, setName] = useState(mini?.name ?? '')
   const [teamName, setTeamName] = useState('')
   const [code, setCode] = useState('')
+  const [profiles, setProfiles] = useState(false)
   const canEnter = name.trim() && (create ? teamName.trim() : invite || code.trim())
   const tabs = ['Создать команду', 'Войти в команду']
 
@@ -114,19 +118,10 @@ export function TeamEntry({ send, busy, invite, dismiss, clearError, currentTeam
     )
   }
 
-  return (
-    <main className={invite ? 'welcome' : 'welcome landing'}>
-      {!invite && (
-        <Intro
-          busy={busy}
-          onTry={() => {
-            clearError()
-            setScreen('demo')
-          }}
-        />
-      )}
+  const login = (
+    <div className="panel login">
+      {showTelegram && !invite && <TelegramEntry state={state} send={send} busy={busy} />}
       <form
-        className="panel login"
         onSubmit={(event) => {
           event.preventDefault()
           if (!canEnter) return
@@ -137,7 +132,7 @@ export function TeamEntry({ send, busy, invite, dismiss, clearError, currentTeam
           )
         }}
       >
-        <img className="crew" src={crew} alt="" />
+        {(!showTelegram || invite) && <img className="crew" src={crew} alt="" />}
         {invite ? (
           <>
             <h1>Вас пригласили на ретро</h1>
@@ -252,6 +247,27 @@ export function TeamEntry({ send, busy, invite, dismiss, clearError, currentTeam
           </small>
         )}
       </form>
+      {showTelegram && invite && (
+        <details className="other-profiles" onToggle={event => setProfiles(event.currentTarget.open)}>
+          <summary>Мои команды в Telegram</summary>
+          {profiles && <TelegramEntry state={state} send={send} busy={busy} dismiss={dismiss} />}
+        </details>
+      )}
+    </div>
+  )
+
+  return (
+    <main className={invite ? 'welcome' : 'welcome landing'}>
+      {!invite && (
+        <Intro
+          busy={busy}
+          onTry={() => {
+            clearError()
+            setScreen('demo')
+          }}
+        />
+      )}
+      {login}
     </main>
   )
 }

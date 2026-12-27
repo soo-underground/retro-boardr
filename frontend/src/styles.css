@@ -545,6 +545,110 @@ dialog p {
 .people ul + .secondary {
   margin-top: 16px;
 }
+.people .telegram-profile,
+.telegram-link,
+.telegram-unlink,
+.telegram-entry .subtle {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 42px;
+  font-size: 14px;
+}
+.people .telegram-profile,
+.telegram-link,
+.telegram-unlink {
+  margin-top: 10px;
+}
+.telegram-link,
+.other-profiles summary,
+.telegram-entry .subtle {
+  color: var(--violet);
+  font-weight: 600;
+}
+.people .telegram-profile + ul {
+  margin-top: 6px;
+}
+.reminder {
+  margin: 18px 0;
+}
+.reminder small,
+.telegram-error {
+  margin-top: 8px;
+}
+.telegram-error,
+.telegram-unlink:hover {
+  color: var(--red);
+}
+.telegram-entry {
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.login > .telegram-entry {
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 20px;
+  padding-bottom: 12px;
+}
+.other-profiles,
+.team-dialog .telegram-entry {
+  border-top: 1px solid var(--line);
+  margin-top: 16px;
+  padding-top: 16px;
+}
+.other-profiles summary {
+  cursor: pointer;
+  font-size: 14px;
+  padding-block: 4px;
+}
+.other-profiles .telegram-entry {
+  margin-top: 12px;
+}
+.telegram-heading {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  font-size: 16px;
+  font-weight: 620;
+}
+.telegram-teams {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
+  margin: 12px 0 6px;
+  max-height: 215px;
+  overflow-y: auto;
+}
+.telegram-teams .secondary {
+  justify-content: space-between;
+  text-align: left;
+  padding: 10px 14px;
+}
+.telegram-teams .secondary:focus-visible {
+  outline-offset: -3px;
+}
+.telegram-entry label {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+  margin: 8px 0 6px;
+}
+.telegram-entry input#link-code,
+.team-dialog .team-code {
+  margin-bottom: 8px;
+  font-size: 16px;
+  text-transform: uppercase;
+}
+.team-dialog .team-code {
+  text-align: center;
+}
+.telegram-entry .primary {
+  width: 100%;
+  margin: 12px 0 4px;
+}
 .people li:last-child {
   padding-bottom: 0;
 }

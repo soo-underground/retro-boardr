@@ -25,6 +25,10 @@ ZERO = {
     "tg_members": 0,
     "tg_demo_started": 0,
     "tg_demo_finished": 0,
+    "tg_links": 0,
+    "tg_subscriptions": 0,
+    "tg_reminders": 0,
+    "tg_sent": 0,
 }
 
 

@@ -122,6 +122,12 @@
 .timeline {
   padding: 24px;
 }
+.timeline .report-line {
+  flex-wrap: wrap;
+}
+.chart-area {
+  scroll-margin-top: 12px;
+}
 .reading {
   padding: 5px 10px;
   font-weight: 600;

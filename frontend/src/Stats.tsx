@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ArrowRight, BarChart3, ChevronRight, KeyRound, Lock, Repeat2 } from 'lucide-react'
 import { fetchReport, type Metric, type Report } from './api'
 import './stats.css'
@@ -21,10 +21,15 @@ const labels: Record<Metric, string> = {
   tg_demo_finished: 'Завершили демо',
   tg_teams: 'Создали команду',
   tg_members: 'Вступили в команду',
+  tg_links: 'Привязки профилей',
+  tg_subscriptions: 'Включения уведомлений',
+  tg_reminders: 'Напоминания командам',
+  tg_sent: 'Отправленные сообщения',
 }
 const groups: [string, Metric[]][] = [
   ['Знакомство', ['landing', 'demo_started', 'demo_finished']],
   ['Telegram', ['tg_opens', 'tg_invites', 'tg_demo_started', 'tg_demo_finished', 'tg_teams', 'tg_members']],
+  ['Профили и уведомления', ['tg_links', 'tg_subscriptions', 'tg_reminders', 'tg_sent']],
   ['Команды', ['teams', 'joined', 'first', 'repeat']],
   ['Активность', ['rounds', 'cards', 'likes', 'matches']],
 ]
@@ -73,6 +78,13 @@ function Activity({ days, metric }: { days: Report['days']; metric: Metric }) {
 function Dashboard({ report, lock }: { report: Report; lock: () => void }) {
   const [period, setPeriod] = useState(30)
   const [metric, setMetric] = useState<Metric>('rounds')
+  const chart = useRef<HTMLDivElement>(null)
+  function showMetric(key: Metric) {
+    setMetric(key)
+    if (window.matchMedia('(max-width: 760px)').matches) {
+      chart.current?.scrollIntoView({ block: 'start' })
+    }
+  }
   const days = report.days.slice(-period)
   const { first, repeat } = report.totals
   const share = first ? (repeat / first).toLocaleString('ru', {
@@ -114,7 +126,7 @@ function Dashboard({ report, lock }: { report: Report; lock: () => void }) {
             <div key={group}>
               <h3>{group}</h3>
               {keys.map(key => (
-                <button key={key} onClick={() => setMetric(key)} aria-pressed={key === metric}>
+                <button key={key} onClick={() => showMetric(key)} aria-pressed={key === metric}>
                   {labels[key]}
                   <b>{number(days.reduce((sum, day) => sum + day[key], 0))}</b>
                   <ChevronRight size={16} />
@@ -123,7 +135,7 @@ function Dashboard({ report, lock }: { report: Report; lock: () => void }) {
             </div>
           ))}
         </div>
-        <div className="chart-area">
+        <div className="chart-area" ref={chart}>
           <Activity key={period + metric} days={days} metric={metric} />
           <div className="report-notes">
             <h3>Как считаем</h3>
@@ -131,6 +143,8 @@ function Dashboard({ report, lock }: { report: Report; lock: () => void }) {
             <p>Первые и повторные итоги учитываем по одному разу на команду с начала сбора. Третий и следующие раунды увеличивают только число раундов с итогами.</p>
             <p>Открытия и запуски могут повторяться. Голоса из демо в активность команд не входят.</p>
             <p>Демо и новые команды из Telegram уже входят в общие показатели. Вступления считаем только для новых участников, без создателей и повторных входов.</p>
+            <p>Если участник заново привязал профиль или отключил и снова включил уведомления, учитываем это ещё раз.</p>
+            <p>Напоминание считаем один раз, если в очередь попало хотя бы одно сообщение. Отдельно учитываем каждое сообщение, которое принял Telegram.</p>
           </div>
         </div>
       </div>

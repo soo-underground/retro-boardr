@@ -25,7 +25,7 @@ import mark from '../mark.png'
 import crew from './crew.svg'
 import './styles.css'
 
-function Help() {
+function Help({ telegram }: { telegram: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null)
   return (
     <>
@@ -82,8 +82,9 @@ function Help() {
           </ol>
           <p>
             Новая карточка или участник снова откроют голосование. Выход из профиля сохраняет
-            участие и голоса. Для возврата нужны код команды, прежнее имя и тот же профиль браузера
-            с сохранёнными cookie.
+            участие и голоса. Для возврата в браузере нужны код команды, прежнее имя и тот же
+            профиль браузера с сохранёнными cookie.
+            {telegram && ' В разделе «Профиль Telegram» можно привязать команду и открывать её в Telegram на других устройствах.'}
           </p>
         </section>
       </dialog>
@@ -195,7 +196,8 @@ function Workspace({ state, busy, send }: Controls & { state: TeamState }) {
   const mine = state.cards.filter((c) => c.authorId === state.me.id)
   const others = state.cards.filter((c) => c.authorId !== state.me.id)
   const pending = others.filter((c) => !c.vote)
-  const [composing, setComposing] = useState(mine.length === 0 && !state.ready)
+  const fromReminder = mini?.teamId === state.team.id && pending.length > 0
+  const [composing, setComposing] = useState(!fromReminder && mine.length === 0 && !state.ready)
   const [draft, setDraft] = useState('')
   const [category, setCategory] = useState<Category>('problem')
   useEffect(() => {
@@ -331,6 +333,18 @@ function App() {
   const { state, send, busy, error, offline, refresh, clearError } = useBoard()
   const { invite, dismiss } = useInvitation(state?.team?.code)
   const [direct, setDirect] = useState<'demo' | 'home' | 'create'>(mini?.demo ? 'demo' : 'home')
+  const [opening, setOpening] = useState(Boolean(mini?.teamId && mini.initData))
+  const started = useRef(false)
+  useEffect(() => {
+    if (!opening || !state || started.current) return
+    started.current = true
+    if (invite || direct === 'demo' || !state.telegram || !mini?.teamId) {
+      setOpening(false)
+      return
+    }
+    // A notification identifies a team, never a user. The server requires an existing link.
+    void send({ kind: 'telegram/restore', teamId: mini.teamId }).finally(() => setOpening(false))
+  }, [opening, state, send, direct, invite])
   // The entry form may be below the fold on a phone.
   useLayoutEffect(() => {
     window.scrollTo(0, 0)
@@ -338,8 +352,8 @@ function App() {
   return (
     <>
       <Header>
-        <Help />
-        {state?.me && !invite && direct !== 'demo' && (
+        <Help telegram={!!state?.telegram} />
+        {state?.me && !opening && !invite && direct !== 'demo' && (
           <>
             <span className="username">{state.me.name}</span>
             <button
@@ -369,7 +383,7 @@ function App() {
           )}
         </div>
       )}
-      {!state ? (
+      {!state || opening ? (
         <main className="welcome">{offline ? '' : 'Загружаем ретро…'}</main>
       ) : direct === 'demo' && !invite ? (
         <SoloDemo
@@ -383,7 +397,7 @@ function App() {
           invite={invite}
           dismiss={dismiss}
           clearError={clearError}
-          currentTeam={state.team?.name}
+          state={state}
           send={send}
           busy={busy}
         />

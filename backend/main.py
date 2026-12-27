@@ -4,7 +4,7 @@ import asyncio
 import math
 import os
 import re
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from secrets import compare_digest, token_urlsafe
 from time import time
@@ -24,7 +24,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import HTTPConnection
 from starlette.websockets import WebSocketDisconnect
 
-from . import storage
+from . import notifications, storage, telegram
 from .config import Limits
 from .domain import Category, Choice, State
 
@@ -73,6 +73,23 @@ class PageEvent(Command):
 class ReportRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     key: SecretStr = Field(max_length=128)
+
+
+class Launch(Command):
+    initData: SecretStr = Field(max_length=8192)
+
+
+class Restore(Launch):
+    teamId: int = Field(strict=True, ge=1, lt=2**63)
+
+
+class Redeem(Launch):
+    code: SecretStr = Field(max_length=64)
+
+
+class Subscription(Command):
+    enabled: bool = Field(strict=True)
+    initData: SecretStr | None = Field(default=None, max_length=8192)
 
 
 def _origin() -> str:
@@ -162,6 +179,19 @@ def _member_key(request: Request) -> str:
 
 
 ERRORS = {
+    telegram.InvalidLaunch: (
+        401,
+        "Не удалось подтвердить профиль. Откройте приложение заново в Telegram.",
+    ),
+    telegram.WrongProfile: (403, "Этот профиль Telegram не привязан к этой доске."),
+    telegram.LinkConflict: (
+        409,
+        "Профиль уже привязан. Проверьте раздел «Мои команды» в Telegram.",
+    ),
+    telegram.InvalidCode: (
+        409,
+        "Код привязки неверен или истёк. Получите новый код в браузере.",
+    ),
     storage.NotLoggedIn: (401, "Сессия истекла. Войдите в команду ещё раз."),
     storage.OwnCard: (403, "Свою карточку оценивать нельзя."),
     storage.Forbidden: (403, "Это действие доступно только создателю команды."),
@@ -191,9 +221,19 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         raise ValueError(
             "RETRO_STATS_KEY must contain 24–128 printable ASCII characters without spaces"
         )
+    bot_token = os.getenv("RETRO_TELEGRAM_BOT_TOKEN", "")
+    bot = os.getenv("RETRO_TELEGRAM_BOT_USERNAME", "retro_bordr_bot")
+    if bot_token:
+        if not re.fullmatch(r"[0-9]{1,20}:[A-Za-z0-9_-]{30,128}", bot_token):
+            raise ValueError("Invalid RETRO_TELEGRAM_BOT_TOKEN format")
+        if not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_]{1,28}[Bb][Oo][Tt]", bot):
+            raise ValueError("Invalid RETRO_TELEGRAM_BOT_USERNAME format")
     store = storage.SQLiteBoard(
-        db_path or os.getenv("RETRO_DB_PATH") or DATABASE, limits
+        db_path or os.getenv("RETRO_DB_PATH") or DATABASE,
+        limits,
+        telegram_bot=bot if bot_token else None,
     )
+    profiles = telegram.Profiles(store)
     # All vote URLs share a counter, regardless of the card ID.
     limiter = Limiter(
         key_func=get_remote_address, key_style="endpoint", storage_uri="memory://"
@@ -205,9 +245,16 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         store.initialize()
+        sender = None
+        if bot_token:
+            sender = asyncio.create_task(notifications.run(store, bot_token, bot))
         try:
             yield
         finally:
+            if sender is not None:
+                sender.cancel()
+                with suppress(asyncio.CancelledError):
+                    await sender
             store.engine.dispose()
 
     app = FastAPI(title="retro-bordr", lifespan=lifespan, openapi_url=None)
@@ -239,6 +286,8 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             return await call_next(request)
         if not _allowed(request, origin):
             return _error(403, "Недопустимый адрес приложения.")
+        if request.url.path.startswith("/api/telegram/") and not bot_token:
+            return _error(404, "Подключение Telegram пока недоступно.")
         mutation = request.method not in {"GET", "HEAD"}
         teams = set()
         if mutation and (
@@ -250,6 +299,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         board_write = mutation and request.url.path.rstrip("/") not in {
             "/api/stats",
             "/api/page-event",
+            "/api/telegram/profiles",
         }
         if board_write:
             current = await run_in_threadpool(store.session_viewer, _session(request))
@@ -277,8 +327,14 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         if origin:
             ws_origin = origin.replace("http", "ws", 1)
             ancestors = "https://web.telegram.org" if embeddable else "'none'"
+            pictures = (
+                "img-src 'self' https://t.me https://*.telesco.pe; "
+                if bot_token
+                else ""
+            )
             response.headers["Content-Security-Policy"] = (
                 f"default-src 'self'; base-uri 'none'; frame-ancestors {ancestors}; "
+                f"{pictures}"
                 "object-src 'none'; form-action 'self'; style-src 'self' 'unsafe-inline'; "
                 f"connect-src 'self' {ws_origin}"
             )
@@ -286,6 +342,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             board_write
             and response.status_code == 200
             and not request.url.path.endswith("/match/claim")
+            and request.url.path not in {"/api/telegram/code", "/api/telegram/remind"}
         ):
             joined_team = getattr(request.state, "joined_team", None)
             if joined_team is not None:
@@ -308,6 +365,15 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     @app.exception_handler(storage.CapacityReached)
     async def capacity_error(_, exc: storage.CapacityReached):
         return _error(409, exc.detail)
+
+    @app.exception_handler(notifications.Cooldown)
+    async def reminder_cooldown(_, exc: notifications.Cooldown):
+        response = _error(
+            429,
+            f"Вы уже добавили напоминание в очередь. Повторите через {math.ceil(exc.seconds / 60)} мин.",
+        )
+        response.headers["Retry-After"] = str(exc.seconds)
+        return response
 
     @app.exception_handler(RateLimitExceeded)
     async def rate_error(request: Request, _: RateLimitExceeded):
@@ -379,6 +445,66 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     @app.get("/api/state")
     def state(request: Request, response: Response, token: Token) -> State:
         return store.state(token, device(request, response) if token else "")
+
+    tg_rate = f"{limits.telegram_per_minute}/minute"
+
+    @app.post("/api/telegram/profiles")
+    @limiter.limit(tg_rate)
+    def telegram_profiles(request: Request, payload: Launch):
+        identity = telegram.verify(payload.initData.get_secret_value(), bot_token)
+        return profiles.list_for(identity)
+
+    @app.post("/api/telegram/restore")
+    @limiter.limit(tg_rate)
+    def restore(
+        request: Request, response: Response, token: Token, payload: Restore
+    ) -> State:
+        identity = telegram.verify(payload.initData.get_secret_value(), bot_token)
+        return enter(
+            request, response, profiles.restore(token, identity, payload.teamId)
+        )
+
+    @app.post("/api/telegram/code")
+    @limiter.limit(tg_rate, key_func=_member_key)
+    def link_code(request: Request, token: Token, payload: Command):
+        return profiles.code(token)
+
+    @app.post("/api/telegram/redeem")
+    @limiter.limit(tg_rate)
+    def redeem(
+        request: Request, response: Response, token: Token, payload: Redeem
+    ) -> State:
+        identity = telegram.verify(payload.initData.get_secret_value(), bot_token)
+        return enter(
+            request,
+            response,
+            profiles.redeem(token, identity, payload.code.get_secret_value()),
+        )
+
+    @app.post("/api/telegram/link")
+    @limiter.limit(tg_rate, key_func=_member_key)
+    def link(request: Request, token: Token, payload: Launch) -> State:
+        return profiles.link(
+            token, telegram.verify(payload.initData.get_secret_value(), bot_token)
+        )
+
+    @app.post("/api/telegram/unlink")
+    @limiter.limit(tg_rate, key_func=_member_key)
+    def unlink(request: Request, token: Token, payload: Command) -> State:
+        return profiles.unlink(token)
+
+    @app.post("/api/telegram/notifications")
+    @limiter.limit(tg_rate, key_func=_member_key)
+    def subscription(request: Request, token: Token, payload: Subscription) -> State:
+        identity = None
+        if payload.enabled and payload.initData:
+            identity = telegram.verify(payload.initData.get_secret_value(), bot_token)
+        return profiles.subscribe(token, identity, payload.enabled)
+
+    @app.post("/api/telegram/remind")
+    @limiter.limit(tg_rate, key_func=_member_key)
+    def remind(request: Request, token: Token, payload: NextRound):
+        return {"queued": profiles.remind(token, payload.round)}
 
     @app.post("/api/teams")
     @limiter.limit(f"{limits.teams_per_hour}/hour")

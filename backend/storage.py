@@ -37,8 +37,9 @@ from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.engine import Connection
 from sqlalchemy.pool import QueuePool
 
+from . import notifications
 from .config import Limits
-from .domain import Card, Category, Choice, State, Team, User, snapshot
+from .domain import Card, Category, Choice, State, Team, TelegramStatus, User, snapshot
 
 SESSION_TTL = 7 * 24 * 60 * 60
 CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
@@ -66,6 +67,10 @@ METRICS = (
     "tg_members",
     "tg_demo_started",
     "tg_demo_finished",
+    "tg_links",
+    "tg_subscriptions",
+    "tg_reminders",
+    "tg_sent",
 )
 
 metadata = MetaData()
@@ -106,6 +111,33 @@ sessions = Table(
     Column("digest", LargeBinary, primary_key=True),
     Column("user_id", ForeignKey("users.id"), nullable=False),
     Column("expires", Integer, nullable=False),
+)
+telegram_profiles = Table(
+    "telegram_profiles",
+    metadata,
+    Column("user_id", ForeignKey("users.id", ondelete="CASCADE"), primary_key=True),
+    Column("team_id", ForeignKey("teams.id"), nullable=False),
+    Column("telegram_id", Integer, nullable=False),
+    Column("enabled", Boolean, nullable=False, server_default="0"),
+    Column("voting_notified_until", Integer, nullable=False, server_default="0"),
+    UniqueConstraint("team_id", "telegram_id"),
+)
+telegram_codes = Table(
+    "telegram_codes",
+    metadata,
+    Column("user_id", ForeignKey("users.id", ondelete="CASCADE"), primary_key=True),
+    Column(
+        "session", ForeignKey("sessions.digest", ondelete="CASCADE"), nullable=False
+    ),
+    Column("digest", LargeBinary, nullable=False, unique=True),
+    Column("expires", Integer, nullable=False),
+)
+telegram_logins = Table(
+    "telegram_logins",
+    metadata,
+    Column(
+        "digest", ForeignKey("sessions.digest", ondelete="CASCADE"), primary_key=True
+    ),
 )
 cards = Table(
     "cards",
@@ -402,7 +434,7 @@ def _state(db: Connection, viewer: Viewer) -> State:
             card_matches.c.claimed.is_(False),
         )
     )
-    return snapshot(
+    state = snapshot(
         Team.model_validate(team),
         viewer.id,
         [User.model_validate(row) for row in members.mappings()],
@@ -411,6 +443,17 @@ def _state(db: Connection, viewer: Viewer) -> State:
         frozenset(unclaimed),
         former_likes={row["id"]: row["former_likes"] for row in deck},
     )
+    if bot := db.info.get("telegram_bot"):
+        enabled = db.scalar(
+            select(telegram_profiles.c.enabled).where(
+                telegram_profiles.c.user_id == viewer.id,
+                telegram_profiles.c.team_id == viewer.team_id,
+            )
+        )
+        state.telegram = TelegramStatus(
+            bot=bot, linked=enabled is not None, enabled=bool(enabled)
+        )
+    return state
 
 
 def _record(db: Connection, *metrics: str) -> None:
@@ -468,7 +511,13 @@ def _migrate_statistics(db: Connection) -> None:
             )
 
 
-def _results_after_write(db: Connection, viewer: Viewer, *metrics: str) -> State:
+def _results_after_write(
+    db: Connection,
+    viewer: Viewer,
+    *metrics: str,
+    event: str,
+    match_id: int | None = None,
+) -> State:
     state = _state(db, viewer)
     if _qualifies(db, viewer, state):
         # A new card can reopen voting in a round already counted. Only advancing
@@ -488,6 +537,8 @@ def _results_after_write(db: Connection, viewer: Viewer, *metrics: str) -> State
             elif completed == 2:
                 metrics += ("repeat",)
     _record(db, *metrics)
+    if db.info.get("telegram_bot"):
+        notifications.after_write(db, state, event=event, match_id=match_id)
     return state
 
 
@@ -551,6 +602,14 @@ def _enter_team(
             if joined.rowcount == 1:
                 metrics += ("joined",)
         _record(db, *metrics)
+    token = _new_session(db, old_token, user_id)
+    state = _state(db, Viewer(user_id, team_id))
+    if member is None and not creating and db.info.get("telegram_bot"):
+        notifications.after_write(db, state, event="join")
+    return state, token
+
+
+def _new_session(db: Connection, old_token: str, user_id: int) -> str:
     token = secrets.token_urlsafe(32)
     db.execute(
         delete(sessions).where(
@@ -564,12 +623,19 @@ def _enter_team(
             expires=int(time()) + SESSION_TTL,
         )
     )
-    return _state(db, Viewer(user_id, team_id)), token
+    return token
 
 
 class SQLiteBoard:
-    def __init__(self, path: str | Path, limits: Limits | None = None):
+    def __init__(
+        self,
+        path: str | Path,
+        limits: Limits | None = None,
+        *,
+        telegram_bot: str | None = None,
+    ):
         self.limits = limits or Limits.from_env()
+        self.telegram_bot = telegram_bot
         # One connection also makes ':memory:' databases usable across worker threads.
         self.engine = create_engine(
             URL.create("sqlite", database=str(path)),
@@ -585,8 +651,9 @@ class SQLiteBoard:
         )
 
         @event.listens_for(self.engine, "connect")
-        def foreign_keys(connection, _):
+        def foreign_keys(connection, record):
             connection.execute("PRAGMA foreign_keys=ON")
+            record.info["telegram_bot"] = telegram_bot
 
     def initialize(self):
         path = self.engine.url.database
@@ -594,7 +661,12 @@ class SQLiteBoard:
             Path(path).parent.mkdir(parents=True, exist_ok=True)
         with self.transaction(write=True) as db:
             first_install = not inspect(db).has_table(card_matches.name)
-            metadata.create_all(db)
+            # Legacy upgrades rebuild users and sessions. Create dependent
+            # profile tables only after those foreign key targets are final.
+            profiles = (telegram_profiles, telegram_codes, telegram_logins)
+            metadata.create_all(
+                db, tables=[t for t in metadata.tables.values() if t not in profiles]
+            )
             _migrate_teams(db)
             _migrate_rounds(db)
             _migrate_categories(db)
@@ -609,7 +681,16 @@ class SQLiteBoard:
                     )
                 )
             _migrate_ids(db)
+            metadata.create_all(db, tables=profiles)
             _migrate_statistics(db)
+            notifications.initialize(db)
+
+    def guest(self) -> State:
+        return State(
+            telegram=TelegramStatus(bot=self.telegram_bot)
+            if self.telegram_bot
+            else None
+        )
 
     @contextmanager
     def transaction(self, *, write=False):
@@ -657,7 +738,7 @@ class SQLiteBoard:
         with self.transaction(write=bool(device)) as db:
             viewer = _viewer(db, token)
             if viewer is None:
-                return State()
+                return self.guest()
             if device:
                 # Only a valid pre-migration session can bind a legacy profile.
                 db.execute(
@@ -734,7 +815,7 @@ class SQLiteBoard:
     def logout(self, token: str) -> State:
         with self.transaction(write=True) as db:
             db.execute(delete(sessions).where(sessions.c.digest == _digest(token)))
-            return State()
+            return self.guest()
 
     def remove_member(self, token: str, user_id: int) -> State:
         with self.transaction(write=True) as db:
@@ -746,13 +827,14 @@ class SQLiteBoard:
                 != viewer.team_id
             ):
                 raise UnknownMember
+            notifications.unsubscribe(db, user_id)
             _delete_profile(db, user_id)
             db.execute(
                 update(teams)
                 .where(teams.c.id == viewer.team_id)
                 .values(code=_new_code(db))
             )
-            return _results_after_write(db, viewer)
+            return _results_after_write(db, viewer, event="remove")
 
     def next_round(self, token: str, expected: int) -> State:
         with self.transaction(write=True) as db:
@@ -772,7 +854,10 @@ class SQLiteBoard:
             db.execute(delete(votes).where(votes.c.card_id.in_(ids)))
             db.execute(delete(card_matches).where(card_matches.c.card_id.in_(ids)))
             db.execute(delete(cards).where(scope))
-            return _state(db, viewer)
+            state = _state(db, viewer)
+            if self.telegram_bot:
+                notifications.after_write(db, state, event="round")
+            return state
 
     def start_discussion(self, token: str, expected: int | None = None) -> State:
         with self.transaction(write=True) as db:
@@ -784,7 +869,7 @@ class SQLiteBoard:
             db.execute(
                 update(teams).where(teams.c.id == viewer.team_id).values(forced=True)
             )
-            return _results_after_write(db, viewer)
+            return _results_after_write(db, viewer, event="discussion")
 
     def add_card(
         self,
@@ -821,7 +906,10 @@ class SQLiteBoard:
                 update(teams).where(teams.c.id == viewer.team_id).values(forced=False)
             )
             _record(db, "cards")
-            return _state(db, viewer)
+            state = _state(db, viewer)
+            if self.telegram_bot:
+                notifications.after_write(db, state, event="card")
+            return state
 
     def vote(self, token: str, card_id: int, choice: Choice) -> State:
         with self.transaction(write=True) as db:
@@ -855,7 +943,13 @@ class SQLiteBoard:
                 )
                 if match.rowcount == 1:
                     metrics.append("matches")
-            return _results_after_write(db, viewer, *metrics)
+            return _results_after_write(
+                db,
+                viewer,
+                *metrics,
+                event="vote",
+                match_id=card_id if "matches" in metrics else None,
+            )
 
     def claim_match(self, token: str, card_id: int) -> bool:
         with self.transaction(write=True) as db:

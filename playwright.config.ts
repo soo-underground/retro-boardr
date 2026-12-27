@@ -22,6 +22,7 @@ export default defineConfig({
       RETRO_DB_PATH: ':memory:',
       RETRO_TEAMS_PER_HOUR: '20',
       RETRO_STATS_KEY: process.env.RETRO_E2E_KEY,
+      RETRO_TELEGRAM_BOT_TOKEN: '',
     },
     reuseExistingServer: false,
     timeout: 25000,

@@ -3,6 +3,12 @@ import { listen, request, type Action, type Snapshot } from './api'
 
 export type Controls = Pick<ReturnType<typeof useBoard>, 'send' | 'busy'>
 
+export function errorMessage(reason: unknown) {
+  return reason instanceof TypeError || !(reason instanceof Error) || reason.name === 'TimeoutError'
+    ? 'Нет связи с сервером. Проверьте подключение.'
+    : reason.message
+}
+
 export function useBoard() {
   const [state, setState] = useState<Snapshot>()
   const [error, setError] = useState('')
@@ -31,7 +37,7 @@ export function useBoard() {
   }, [state?.me?.id, refresh])
 
   const send = useCallback(
-    async (action: Action) => {
+    async (action: Action, onError: (message: string) => void = setError) => {
       if (writing.current) return false
       writing.current = true
       ++serial.current
@@ -42,11 +48,7 @@ export function useBoard() {
         setOffline(false)
         return true
       } catch (reason) {
-        setError(
-          reason instanceof TypeError || !(reason instanceof Error)
-            ? 'Нет связи с сервером. Проверьте подключение.'
-            : reason.message,
-        )
+        onError(errorMessage(reason))
         return false
       } finally {
         writing.current = false

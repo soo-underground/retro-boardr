@@ -6,6 +6,7 @@ import {
   Crown,
   Link2,
   MessagesSquare,
+  Send,
   UserMinus,
   UsersRound,
   X,
@@ -13,6 +14,7 @@ import {
 import type { Action, Member, TeamState } from './api'
 import type { Controls } from './useBoard'
 import { mini, telegramInvitation } from './telegram'
+import { Reminder, TelegramProfile } from './TelegramProfile'
 
 function cardsWord(n: number) {
   if (n % 100 >= 11 && n % 100 <= 14) return 'карточек'
@@ -20,11 +22,11 @@ function cardsWord(n: number) {
   return [2, 3, 4].includes(n % 10) ? 'карточки' : 'карточек'
 }
 
-type Panel = 'invite' | 'discussion' | 'nextRound' | Member
+type Panel = 'invite' | 'telegram' | 'discussion' | 'nextRound' | Member
 type Props = Controls & { state: TeamState }
 
 function confirmation(
-  panel: Exclude<Panel, 'invite'>,
+  panel: Exclude<Panel, 'invite' | 'telegram'>,
   round: number,
 ): {
   title: string
@@ -69,10 +71,10 @@ function TeamDialog({
   const dialog = useRef<HTMLDialogElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const [copyState, setCopyState] = useState<'copied' | 'manual'>()
-  const telegram = telegramInvitation(state.team.code)
+  const telegram = telegramInvitation(state.team.code, state.telegram?.bot)
   const [useTelegram, setUseTelegram] = useState(Boolean(mini && telegram))
   const link = useTelegram && telegram ? telegram : location.origin + '/#invite=' + state.team.code
-  const prompt = panel === 'invite' ? null : confirmation(panel, state.team.round)
+  const prompt = panel === 'invite' || panel === 'telegram' ? null : confirmation(panel, state.team.round)
 
   useEffect(() => {
     dialog.current?.showModal()
@@ -103,7 +105,9 @@ function TeamDialog({
         <button className="icon close" onClick={() => dialog.current?.close()} aria-label="Закрыть">
           <X size={20} />
         </button>
-        {!prompt ? (
+        {panel === 'telegram' ? (
+          <TelegramProfile state={state} busy={busy} send={send} />
+        ) : !prompt ? (
           <>
             <h2 id="team-action">Пригласить в команду</h2>
             <p>
@@ -214,6 +218,11 @@ export function Participants({ state, busy, send }: Props) {
         <Link2 size={18} /> Пригласить
       </button>
       <small>Сохраните код для повторного входа в этом браузере.</small>
+      {state.telegram && (
+        <button className="subtle telegram-profile" onClick={() => setPanel('telegram')}>
+          <Send size={17} /> Профиль Telegram
+        </button>
+      )}
       <ul>
         {members.map((member) => (
           <li key={member.id}>
@@ -259,6 +268,9 @@ export function Participants({ state, busy, send }: Props) {
           </li>
         ))}
       </ul>
+      {canStart && state.telegram && members.some(m => m.id !== me.id && m.remaining > 0) && (
+        <Reminder state={state} busy={busy} />
+      )}
       {canStart && (
         <>
           <button className="secondary" disabled={busy} onClick={() => setPanel('discussion')}>

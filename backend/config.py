@@ -18,6 +18,7 @@ class Limits(BaseModel):
     rounds_per_hour: PositiveInt = 10
     stats_per_minute: PositiveInt = 5
     events_per_minute: PositiveInt = 60
+    telegram_per_minute: PositiveInt = 15
 
     @classmethod
     def from_env(cls):

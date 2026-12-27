@@ -38,9 +38,16 @@ class Card(BaseModel):
     likes: int | None = None
 
 
+class TelegramStatus(BaseModel):
+    bot: str
+    linked: bool = False
+    enabled: bool = False
+
+
 class State(BaseModel):
     team: Team | None = None
     me: User | None = None
+    telegram: TelegramStatus | None = None
     members: list[Member] = Field(default_factory=list)
     cards: list[Card] = Field(default_factory=list)
     pendingMatchIds: list[int] = Field(default_factory=list)

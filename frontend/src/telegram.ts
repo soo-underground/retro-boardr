@@ -1,5 +1,4 @@
-// Only UI hints cross the Telegram bridge. The board session is always issued
-// by our API after the user submits a name and a valid invitation.
+// Launch hints never grant access. Only the API can verify raw Telegram data.
 type Palette = 'dark' | 'light'
 type Receive = (event: string, value: unknown) => void
 type BridgeWindow = Window & {
@@ -36,31 +35,45 @@ function palette(params: unknown): Palette | undefined {
 function launch() {
   const url = new URL(location.href)
   const hash = new URLSearchParams(url.hash.slice(1))
-  const version = Number.parseFloat(hash.get('tgWebAppVersion') ?? '')
-  if (url.pathname !== '/' || !(version > 0) || !hash.has('tgWebAppPlatform')) return
+  const version = hash.get('tgWebAppVersion') ?? ''
+  if (url.pathname !== '/' || !/^[1-9]\d*(?:\.\d+)*$/.test(version) || !hash.has('tgWebAppPlatform')) return
+  const [major, minor = 0] = version.split('.').map(Number)
 
-  const data = new URLSearchParams(hash.get('tgWebAppData') ?? '')
-  const first = object(data.get('user')).first_name
+  const initData = hash.get('tgWebAppData') ?? ''
+  const data = new URLSearchParams(initData)
+  const user = object(data.get('user'))
+  const first = user.first_name
   const name = typeof first === 'string'
     ? first.replace(/[\p{Cc}\p{Cs}]/gu, '').trim().slice(0, 32).replace(/\p{Cs}$/u, '')
     : ''
   const start = data.get('start_param') || url.searchParams.get('tgWebAppStartParam')
     || hash.get('tgWebAppStartParam') || ''
   const invite = /^[A-HJ-NP-Z2-9]{12}$/i.test(start) ? start.toUpperCase() : ''
-  // Remove raw launch data before rendering. Never cache Telegram profile data.
+  const teamId = /^team_[1-9]\d*$/.test(start) ? Number(start.slice(5)) : undefined
+  // Keep the original value only in memory. Never cache Telegram profile data.
   url.searchParams.delete('tgWebAppStartParam')
   url.hash = invite ? 'invite=' + invite : ''
   history.replaceState(history.state, '', url.pathname + url.search + url.hash)
-  return { name, version, invite, demo: start === 'demo', theme: palette(hash.get('tgWebAppThemeParams')) }
+  return {
+    name, invite,
+    supports: (minMajor: number, minMinor = 0) =>
+      major > minMajor || (major === minMajor && minor >= minMinor),
+    initData: data.has('hash') ? initData : '',
+    teamId: Number.isSafeInteger(teamId) ? teamId : undefined,
+    canMessage: user.allows_write_to_pm === true,
+    demo: start === 'demo',
+    theme: palette(hash.get('tgWebAppThemeParams')),
+  }
 }
 
 export const mini = launch()
 
 // The public bot points to one installation. Never route a self-hosted team's
 // invitation to another installation.
-export function telegramInvitation(code: string) {
-  if (location.origin !== 'https://retro-bordr.up.railway.app') return
-  return 'https://t.me/retro_bordr_bot?startapp=' + encodeURIComponent(code)
+export function telegramInvitation(code: string, bot?: string) {
+  if (!bot && location.origin === 'https://retro-bordr.up.railway.app') bot = 'retro_bordr_bot'
+  if (!bot || !/^[a-zA-Z0-9_]+$/.test(bot)) return
+  return 'https://t.me/' + bot + '?startapp' + (code ? '=' + encodeURIComponent(code) : '')
 }
 
 function post(eventType: string, eventData: object = {}) {
@@ -79,21 +92,44 @@ function post(eventType: string, eventData: object = {}) {
 }
 
 export function haptic(kind: 'vote' | 'match') {
-  if (!mini || mini.version < 6.1) return
+  if (!mini?.supports(6, 1)) return
   post('web_app_trigger_haptic_feedback', kind === 'vote'
     ? { type: 'impact', impact_style: 'light' }
     : { type: 'notification', notification_type: 'success' })
 }
 
 export function deckVisible(visible: boolean) {
-  if (mini && mini.version >= 7.7) {
+  if (mini?.supports(7, 7)) {
     post('web_app_setup_swipe_behavior', { allow_vertical_swipe: !visible })
   }
+}
+
+let resolveAccess: ((allowed: boolean) => void) | undefined
+
+// Telegram reports a previously granted write permission in signed launch data.
+// In either case the user must still opt in separately for each team.
+export async function requestWriteAccess() {
+  if (mini?.canMessage) return
+  if (!mini?.supports(6, 9)) {
+    throw Error('Обновите Telegram и откройте приложение заново.')
+  }
+  const allowed = await new Promise<boolean>((resolve) => {
+    const timer = window.setTimeout(() => resolveAccess?.(false), 30000)
+    resolveAccess = (granted) => {
+      clearTimeout(timer)
+      resolveAccess = undefined
+      resolve(granted)
+    }
+    post('web_app_request_write_access')
+  })
+  if (!allowed) throw Error('Telegram не дал разрешение на сообщения. Уведомления выключены.')
+  mini.canMessage = true
 }
 
 function receiveEvent(event: string, value: unknown) {
   if (!mini) return
   const data = object(value)
+  if (event === 'write_access_requested') resolveAccess?.(data.status === 'allowed')
   if (event === 'theme_changed') {
     const theme = palette(data.theme_params)
     if (!theme) return
@@ -130,7 +166,7 @@ export function ready() {
   post('web_app_ready')
   post('web_app_expand')
   post('web_app_request_theme')
-  if (mini.version >= 8) {
+  if (mini.supports(8)) {
     post('web_app_request_safe_area')
     post('web_app_request_content_safe_area')
   }
