@@ -7,6 +7,9 @@ from backend.main import create_app
 ORIGIN = "https://board.example.org"
 EVENTS = "wss://board.example.org/api/events"
 TEAM = {"teamName": "Север", "name": "Искра"}
+EMBED = {"X-Retro-Embed": "telegram"}
+EMBED_EVENTS = EVENTS + "?embed=telegram"
+TELEGRAM_WEB = "https://web.telegram.org"
 
 
 @pytest.fixture
@@ -82,6 +85,122 @@ def test_static_client_and_api_share_the_https_origin(public_app):
         assert {c.name for c in cookies} == {"retro_session", "retro_device"}
         assert all(c.secure and c.has_nonstandard_attr("HttpOnly") for c in cookies)
         assert client.get("/api/state").json()["me"] == result.json()["me"]
+
+
+def test_only_the_https_landing_page_allows_telegram_web_frames(public_app):
+    with TestClient(public_app, base_url=ORIGIN) as client:
+        page = client.get("/")
+        assert "x-frame-options" not in page.headers
+        assert (
+            f"frame-ancestors {TELEGRAM_WEB};"
+            in page.headers["content-security-policy"]
+        )
+        for path in ("/stats", "/index.html", "/assets/app.js", "/api/state"):
+            result = client.get(path, headers=EMBED)
+            assert result.headers["x-frame-options"] == "DENY"
+            assert (
+                "frame-ancestors 'none';" in result.headers["content-security-policy"]
+            )
+
+
+def test_local_http_does_not_enable_cross_site_cookies(monkeypatch, tmp_path):
+    origin = "http://127.0.0.1:8080"
+    monkeypatch.setenv("RETRO_PUBLIC_URL", origin)
+    with TestClient(create_app(tmp_path / "test.db"), base_url=origin) as client:
+        assert client.get("/").headers["x-frame-options"] == "DENY"
+        result = client.post(
+            "/api/teams", headers={"Origin": origin, **EMBED}, json=TEAM
+        )
+        assert result.is_success
+        for cookie in result.headers.get_list("set-cookie"):
+            assert "SameSite=lax" in cookie and "Partitioned" not in cookie
+        assert client.get("/api/state").json()["me"] == result.json()["me"]
+
+
+def test_embedded_session_device_and_logout_are_independent(public_app):
+    with TestClient(public_app, base_url=ORIGIN, headers={"Origin": ORIGIN}) as client:
+        owner = client.post("/api/teams", json=TEAM).raise_for_status()
+        for cookie in owner.headers.get_list("set-cookie"):
+            assert "SameSite=lax" in cookie and "Partitioned" not in cookie
+        assert client.get("/api/state", headers=EMBED).json()["me"] is None
+        assert (
+            client.get("/api/state?embed=telegram").json()["me"] == owner.json()["me"]
+        )
+        invitation = {"code": owner.json()["team"]["code"], "name": TEAM["name"]}
+        # A browser holding both cookie types cannot reuse the owner's device.
+        assert (
+            client.post("/api/join", headers=EMBED, json=invitation).status_code == 409
+        )
+        invitation["name"] = "Гость"
+        joined = client.post(
+            "/api/join", headers=EMBED, json=invitation
+        ).raise_for_status()
+        assert set(joined.cookies) == {"tg_retro_session", "tg_retro_device"}
+        for cookie in joined.headers.get_list("set-cookie"):
+            for attribute in (
+                "Secure",
+                "HttpOnly",
+                "SameSite=none",
+                "Partitioned",
+                "Path=/api",
+            ):
+                assert attribute in cookie
+        guest = joined.json()["me"]
+        assert guest != owner.json()["me"]
+        assert client.get("/api/state", headers=EMBED).json()["me"] == guest
+        assert client.get("/api/state").json()["me"] == owner.json()["me"]
+        assert (
+            client.post("/api/rounds", headers=EMBED, json={"round": 1}).status_code
+            == 403
+        )
+        logout = client.post("/api/logout", headers=EMBED, json={}).raise_for_status()
+        deletion = logout.headers["set-cookie"]
+        assert (
+            "Max-Age=0" in deletion
+            and "Partitioned" in deletion
+            and "Secure" in deletion
+        )
+        assert "tg_retro_session" not in client.cookies
+        assert client.get("/api/state", headers=EMBED).json()["me"] is None
+        assert client.get("/api/state").json()["me"] == owner.json()["me"]
+        returned = client.post(
+            "/api/join", headers=EMBED, json=invitation
+        ).raise_for_status()
+        assert returned.json()["me"] == guest
+
+
+def test_embedded_websocket_uses_its_own_session_and_same_origin(public_app):
+    with TestClient(public_app, base_url=ORIGIN, headers={"Origin": ORIGIN}) as client:
+        client.post("/api/teams", json=TEAM).raise_for_status()
+        with (
+            pytest.raises(WebSocketDisconnect) as error,
+            client.websocket_connect(EMBED_EVENTS),
+        ):
+            pytest.fail("Used ordinary session in embedded socket")
+        assert error.value.code == 1008
+        client.post("/api/teams", headers=EMBED, json=TEAM).raise_for_status()
+        wrong_origin = {"Origin": TELEGRAM_WEB}
+        assert (
+            client.post(
+                "/api/logout", headers={**EMBED, **wrong_origin}, json={}
+            ).status_code
+            == 403
+        )
+        with (
+            pytest.raises(WebSocketDisconnect) as error,
+            client.websocket_connect(EMBED_EVENTS, headers=wrong_origin),
+        ):
+            pytest.fail("Accepted Telegram as the API origin")
+        assert error.value.code == 1008
+        with client.websocket_connect(EMBED_EVENTS) as socket:
+            client.post(
+                "/api/cards", headers=EMBED, json={"text": "Ревью"}
+            ).raise_for_status()
+            assert socket.receive_text() == "changed"
+            client.post("/api/logout", headers=EMBED, json={}).raise_for_status()
+            with pytest.raises(WebSocketDisconnect) as error:
+                socket.receive_text()
+            assert error.value.code == 1008
 
 
 def test_public_host_and_origin_are_checked_independently(public_app):

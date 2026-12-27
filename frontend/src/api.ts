@@ -1,6 +1,11 @@
+import { embedded, mini } from './telegram'
+
 export type Choice = 'like' | 'dislike'
-type PageEvent = 'landing' | 'demo_started' | 'demo_finished'
-export type Metric = PageEvent | 'teams' | 'joined' | 'cards' | 'likes' | 'matches' | 'rounds' | 'first' | 'repeat'
+type SiteEvent = 'landing' | 'demo_started' | 'demo_finished'
+type PageEvent = SiteEvent | 'tg_open' | 'tg_invite'
+export type Metric =
+  | SiteEvent | 'teams' | 'joined' | 'cards' | 'likes' | 'matches' | 'rounds' | 'first' | 'repeat'
+  | 'tg_opens' | 'tg_invites' | 'tg_teams' | 'tg_members' | 'tg_demo_started' | 'tg_demo_finished'
 type Counts = Record<Metric, number>
 export interface Report {
   days: (Counts & { date: string })[]
@@ -9,9 +14,11 @@ export interface Report {
 
 // Keep measurements independent of the team session, and never block the UI.
 export function recordPageEvent(event: PageEvent) {
+  const headers = new Headers({ 'Content-Type': 'application/json' })
+  if (mini) headers.set('X-Retro-Client', 'telegram')
   void fetch('/api/page-event', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     credentials: 'omit',
     body: JSON.stringify({ event }),
     signal: AbortSignal.timeout(5000),
@@ -104,6 +111,8 @@ async function json<T>(
   state?: Snapshot,
 ): Promise<T> {
   const headers = new Headers({ 'Content-Type': 'application/json' })
+  if (embedded) headers.set('X-Retro-Embed', 'telegram')
+  if (mini && (path === 'teams' || path === 'join')) headers.set('X-Retro-Client', 'telegram')
   if (state?.team && state.me) {
     headers.set('X-Team-Id', String(state.team.id))
     headers.set('X-User-Id', String(state.me.id))
@@ -132,6 +141,7 @@ export function listen(refresh: () => void) {
   function connect() {
     const url = new URL('/api/events', location.href)
     url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
+    if (embedded) url.searchParams.set('embed', 'telegram')
     socket = new WebSocket(url)
     socket.onopen = refresh
     socket.onmessage = refresh

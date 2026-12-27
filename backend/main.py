@@ -66,7 +66,7 @@ class NextRound(Command):
 
 
 class PageEvent(Command):
-    event: Literal["landing", "demo_started", "demo_finished"]
+    event: Literal["landing", "demo_started", "demo_finished", "tg_open", "tg_invite"]
 
 
 class ReportRequest(BaseModel):
@@ -117,8 +117,31 @@ def _allowed(request: HTTPConnection, origin: str) -> bool:
     )
 
 
+def _telegram_source(request: Request) -> bool:
+    # Self-reported analytics only. No account or session is inferred from this.
+    return request.headers.get("x-retro-client") == "telegram"
+
+
+def _telegram_web(request: HTTPConnection) -> bool:
+    # A browser WebSocket cannot send a custom header. Both markers only select
+    # a cookie namespace. Host, Origin and the actual session are still checked.
+    if not request.app.state.secure:
+        return False
+    if request.scope["type"] == "websocket":
+        return request.query_params.get("embed") == "telegram"
+    return request.headers.get("x-retro-embed") == "telegram"
+
+
+def _cookie_name(request: HTTPConnection, key: str) -> str:
+    return (
+        request.app.state.cookie_prefix
+        + ("tg_" if _telegram_web(request) else "")
+        + key
+    )
+
+
 def _session(request: HTTPConnection) -> str:
-    return request.cookies.get(request.app.state.cookie_prefix + COOKIE, "")
+    return request.cookies.get(_cookie_name(request, COOKIE), "")
 
 
 Token = Annotated[str, Depends(_session)]
@@ -188,6 +211,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
 
     app = FastAPI(title="retro-bordr", lifespan=lifespan, openapi_url=None)
     app.state.limiter = limiter
+    app.state.secure = secure
     # Browser cookies are shared across ports. Keep the local demo, dev database
     # and local Compose service from overwriting each other's session.
     prefix = ""
@@ -245,12 +269,15 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["X-Frame-Options"] = "DENY"
+        embeddable = secure and request.method == "GET" and request.url.path == "/"
+        if not embeddable:
+            response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"
         if origin:
             ws_origin = origin.replace("http", "ws", 1)
+            ancestors = "https://web.telegram.org" if embeddable else "'none'"
             response.headers["Content-Security-Policy"] = (
-                "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; "
+                f"default-src 'self'; base-uri 'none'; frame-ancestors {ancestors}; "
                 "object-src 'none'; form-action 'self'; style-src 'self' 'unsafe-inline'; "
                 f"connect-src 'self' {ws_origin}"
             )
@@ -291,28 +318,37 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         response.headers["Retry-After"] = str(wait)
         return response
 
-    def set_cookie(response: Response, key: str, value: str, ttl: int):
+    def set_cookie(
+        request: Request, response: Response, key: str, value: str, ttl: int
+    ):
+        embedded = _telegram_web(request)
         response.set_cookie(
-            prefix + key,
+            _cookie_name(request, key),
             value,
             path="/api",
             max_age=ttl,
+            expires=0 if ttl == 0 else None,
             httponly=True,
             secure=secure,
-            samesite="lax",
+            samesite="none" if embedded else "lax",
         )
+        if embedded:
+            # Starlette's partitioned=True requires Python 3.14. Extend only
+            # the Set-Cookie header just serialized, including on logout.
+            name, cookie = response.raw_headers[-1]
+            response.raw_headers[-1] = (name, cookie + b"; Partitioned")
 
     def device(request: Request, response: Response) -> str:
-        value = request.cookies.get(prefix + DEVICE)
+        value = request.cookies.get(_cookie_name(request, DEVICE))
         if not value or not re.fullmatch(r"[a-zA-Z0-9_-]{43}", value):
             value = token_urlsafe(32)
-        set_cookie(response, DEVICE, value, DEVICE_TTL)
+        set_cookie(request, response, DEVICE, value, DEVICE_TTL)
         return value
 
     def enter(request: Request, response: Response, result: tuple[State, str]) -> State:
         state, new_token = result
         request.state.joined_team = state.team.id
-        set_cookie(response, COOKIE, new_token, storage.SESSION_TTL)
+        set_cookie(request, response, COOKIE, new_token, storage.SESSION_TTL)
         return state
 
     @app.get("/api/health")
@@ -322,7 +358,10 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     @app.post("/api/page-event", status_code=204)
     @limiter.limit(f"{limits.events_per_minute}/minute")
     def page_event(request: Request, payload: PageEvent):
-        store.record_event(payload.event)
+        telegram = _telegram_source(request)
+        if not telegram and payload.event not in storage.CLIENT_METRICS:
+            return _error(422, "Неизвестное событие.")
+        store.record_event(payload.event, telegram=telegram)
         return Response(status_code=204)
 
     @app.post("/api/stats")
@@ -346,7 +385,11 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         payload: CreateTeam, request: Request, response: Response, token: Token
     ) -> State:
         result = store.create_team(
-            token, device(request, response), payload.teamName, payload.name
+            token,
+            device(request, response),
+            payload.teamName,
+            payload.name,
+            telegram=_telegram_source(request),
         )
         return enter(request, response, result)
 
@@ -356,16 +399,20 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         payload: JoinTeam, request: Request, response: Response, token: Token
     ) -> State:
         result = store.join_team(
-            token, device(request, response), payload.code, payload.name
+            token,
+            device(request, response),
+            payload.code,
+            payload.name,
+            telegram=_telegram_source(request),
         )
         return enter(request, response, result)
 
     @app.post("/api/logout")
-    def logout(payload: Command, response: Response, token: Token) -> State:
+    def logout(
+        payload: Command, request: Request, response: Response, token: Token
+    ) -> State:
         state = store.logout(token)
-        response.delete_cookie(
-            prefix + COOKIE, path="/api", httponly=True, secure=secure, samesite="lax"
-        )
+        set_cookie(request, response, COOKIE, "", 0)
         return state
 
     @app.post("/api/cards")

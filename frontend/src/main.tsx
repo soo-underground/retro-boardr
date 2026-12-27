@@ -10,7 +10,9 @@ import {
   TriangleAlert,
 } from 'lucide-react'
 import '@fontsource-variable/onest'
-import type { TeamState } from './api'
+import { recordPageEvent, type TeamState } from './api'
+import { mini, ready } from './telegram'
+import { SoloDemo } from './SoloDemo'
 import { Participants } from './Participants'
 import { TeamEntry, useInvitation } from './TeamEntry'
 import { useBoard, type Controls } from './useBoard'
@@ -275,6 +277,7 @@ function Header({ children }: { children?: ReactNode }) {
 function App() {
   const { state, send, busy, error, offline, refresh, clearError } = useBoard()
   const { invite, dismiss } = useInvitation(state?.team?.code)
+  const [direct, setDirect] = useState<'demo' | 'home' | 'create'>(mini?.demo ? 'demo' : 'home')
   // The entry form may be below the fold on a phone.
   useLayoutEffect(() => {
     window.scrollTo(0, 0)
@@ -283,7 +286,7 @@ function App() {
     <>
       <Header>
         <Help />
-        {state?.me && !invite && (
+        {state?.me && !invite && direct !== 'demo' && (
           <>
             <span className="username">{state.me.name}</span>
             <button
@@ -315,9 +318,15 @@ function App() {
       )}
       {!state ? (
         <main className="welcome">{offline ? '' : 'Загружаем ретро…'}</main>
+      ) : direct === 'demo' && !invite ? (
+        <SoloDemo
+          onExit={() => setDirect('home')}
+          onCreate={state.me ? undefined : () => setDirect('create')}
+        />
       ) : !state.me || !state.team || invite ? (
         <TeamEntry
           key={invite}
+          focusTeam={direct === 'create'}
           invite={invite}
           dismiss={dismiss}
           clearError={clearError}
@@ -340,6 +349,10 @@ function App() {
 const Stats = lazy(() => import('./Stats'))
 const isStats = location.pathname === '/stats'
 if (isStats) document.title = 'Статистика · retro-bordr'
+if (mini) {
+  ready()
+  recordPageEvent(mini.invite ? 'tg_invite' : 'tg_open')
+}
 createRoot(document.getElementById('root')!).render(
   isStats ? (
     <>

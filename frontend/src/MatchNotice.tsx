@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Heart, Sparkle, X } from 'lucide-react'
 import { claimMatch, type Card, type TeamState } from './api'
+import { haptic } from './telegram'
 
 function canShow() {
   return !document.hidden && !document.querySelector('dialog[open]')
@@ -40,6 +41,7 @@ export function MatchNotice({ state }: { state: TeamState }) {
         if (claimed) {
           shown.current.add(id)
           setMatch(card)
+          haptic('match')
         }
       })
       .catch(() => {

@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import type { Action, Member, TeamState } from './api'
 import type { Controls } from './useBoard'
+import { mini, telegramInvitation } from './telegram'
 
 function cardsWord(n: number) {
   if (n % 100 >= 11 && n % 100 <= 14) return 'карточек'
@@ -68,7 +69,9 @@ function TeamDialog({
   const dialog = useRef<HTMLDialogElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const [copyState, setCopyState] = useState<'copied' | 'manual'>()
-  const link = location.origin + '/#invite=' + state.team.code
+  const telegram = telegramInvitation(state.team.code)
+  const [useTelegram, setUseTelegram] = useState(Boolean(mini && telegram))
+  const link = useTelegram && telegram ? telegram : location.origin + '/#invite=' + state.team.code
   const prompt = panel === 'invite' ? null : confirmation(panel, state.team.round)
 
   useEffect(() => {
@@ -107,6 +110,23 @@ function TeamDialog({
               По ссылке коллегам останется только представиться. Любой, у кого есть ссылка или код,
               сможет войти в «{state.team.name}» и увидеть карточки.
             </p>
+            {telegram && (
+              <div className="entry-tabs" role="group" aria-label="Где открыть доску">
+                {['В браузере', 'В Telegram'].map((title, index) => (
+                  <button
+                    key={title}
+                    type="button"
+                    aria-pressed={useTelegram === (index === 1)}
+                    onClick={() => {
+                      setUseTelegram(index === 1)
+                      setCopyState(undefined)
+                    }}
+                  >
+                    {title}
+                  </button>
+                ))}
+              </div>
+            )}
             <input
               ref={input}
               aria-label="Ссылка-приглашение"

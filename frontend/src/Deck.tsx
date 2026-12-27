@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Heart, X, Layers, ArrowLeft, ArrowRight } from 'lucide-react'
 import type { Card, Choice } from './api'
+import { deckVisible, haptic } from './telegram'
 
 type Props = {
   card: Pick<Card, 'id' | 'text'>
@@ -24,12 +25,19 @@ export function Deck({ card, remaining, total, busy, vote }: Props) {
     setLeaving(choice)
     if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches)
       await new Promise((resolve) => setTimeout(resolve, 175))
-    if (!(await vote(choice))) {
+    if (await vote(choice)) {
+      haptic('vote')
+    } else {
       setOffset(0)
       setLeaving(undefined)
       lock.current = false
     }
   }
+
+  useEffect(() => {
+    deckVisible(true)
+    return () => deckVisible(false)
+  }, [])
 
   useEffect(() => {
     function keyboard(e: KeyboardEvent) {

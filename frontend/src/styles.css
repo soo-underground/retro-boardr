@@ -34,6 +34,20 @@ body {
   background-image: radial-gradient(light-dark(#dedbeb, #302c44) 0.9px, transparent 1px);
   background-size: 21px 21px;
 }
+:root[data-mini] {
+  --inset-top: calc(var(--safe-top, 0px) + var(--content-top, 0px));
+  --inset-bottom: calc(var(--safe-bottom, 0px) + var(--content-bottom, 0px));
+}
+:root[data-mini] body {
+  min-width: 0;
+  min-height: 100dvh;
+  padding: var(--inset-top) calc(var(--safe-right, 0px) + var(--content-right, 0px))
+    var(--inset-bottom) calc(var(--safe-left, 0px) + var(--content-left, 0px));
+}
+:root[data-mini] dialog {
+  max-height: calc(100dvh - var(--inset-top) - var(--inset-bottom) - 24px);
+  inset-block: var(--inset-top) var(--inset-bottom);
+}
 h1,
 h2,
 h3,
@@ -298,7 +312,8 @@ dialog {
   font-size: 14px;
   color: var(--subtle);
 }
-.entry-tabs [aria-selected='true'] {
+.entry-tabs [aria-selected='true'],
+.entry-tabs [aria-pressed='true'] {
   color: var(--violet);
   background: var(--surface);
   box-shadow: 0 1px 5px #22174017;
@@ -981,7 +996,7 @@ textarea {
 }
 @media (max-width: 570px) {
   .match-notice {
-    top: max(12px, env(safe-area-inset-top));
+    top: max(12px, env(safe-area-inset-top), var(--inset-top, 0px));
     bottom: auto;
     right: 12px;
     gap: 9px;

@@ -11,6 +11,7 @@ import {
 } from 'lucide-react'
 import { SoloDemo } from './SoloDemo'
 import { recordPageEvent } from './api'
+import { mini } from './telegram'
 import type { Controls } from './useBoard'
 import crew from './crew.svg'
 
@@ -86,15 +87,16 @@ type Props = Controls & {
   dismiss: () => void
   clearError: () => void
   currentTeam?: string
+  focusTeam?: boolean
 }
 
-export function TeamEntry({ send, busy, invite, dismiss, clearError, currentTeam }: Props) {
+export function TeamEntry({ send, busy, invite, dismiss, clearError, currentTeam, focusTeam }: Props) {
   useEffect(() => {
     if (!invite) recordPageEvent('landing')
   }, [invite])
-  const [screen, setScreen] = useState<'home' | 'demo' | 'newTeam'>('home')
+  const [screen, setScreen] = useState<'home' | 'demo' | 'newTeam'>(focusTeam ? 'newTeam' : 'home')
   const [create, setCreate] = useState(!invite)
-  const [name, setName] = useState('')
+  const [name, setName] = useState(mini?.name ?? '')
   const [teamName, setTeamName] = useState('')
   const [code, setCode] = useState('')
   const canEnter = name.trim() && (create ? teamName.trim() : invite || code.trim())
@@ -140,7 +142,7 @@ export function TeamEntry({ send, busy, invite, dismiss, clearError, currentTeam
           <>
             <h1>Вас пригласили на ретро</h1>
             <p>
-              Представьтесь, чтобы открыть доску.
+              {mini?.name ? 'Проверьте имя или выберите другой ник.' : 'Представьтесь, чтобы открыть доску.'}
               {currentTeam && (
                 <> Вы выйдете из команды «{currentTeam}». Участие и оценки сохранятся.</>
               )}

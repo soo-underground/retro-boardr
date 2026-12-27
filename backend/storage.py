@@ -43,6 +43,12 @@ from .domain import Card, Choice, State, Team, User, snapshot
 SESSION_TTL = 7 * 24 * 60 * 60
 CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 CLIENT_METRICS = ("landing", "demo_started", "demo_finished")
+TELEGRAM_EVENTS = {
+    "tg_open": ("tg_opens",),
+    "tg_invite": ("tg_opens", "tg_invites"),
+    "demo_started": ("demo_started", "tg_demo_started"),
+    "demo_finished": ("demo_finished", "tg_demo_finished"),
+}
 METRICS = (
     *CLIENT_METRICS,
     "teams",
@@ -53,6 +59,12 @@ METRICS = (
     "rounds",
     "first",
     "repeat",
+    "tg_opens",
+    "tg_invites",
+    "tg_teams",
+    "tg_members",
+    "tg_demo_started",
+    "tg_demo_finished",
 )
 
 metadata = MetaData()
@@ -411,6 +423,13 @@ def _qualifies(db: Connection, viewer: Viewer, state: State) -> bool:
 
 
 def _migrate_statistics(db: Connection) -> None:
+    # Existing rows keep their counts. Earlier sources cannot be inferred.
+    columns = {col["name"] for col in inspect(db).get_columns("daily_stats")}
+    for metric in METRICS:
+        if metric not in columns:
+            db.exec_driver_sql(
+                f"ALTER TABLE daily_stats ADD COLUMN {metric} INTEGER NOT NULL DEFAULT 0"
+            )
     if "stats_joined" in {col["name"] for col in inspect(db).get_columns("teams")}:
         return
     for column in ("stats_joined", "stats_counted", "stats_rounds"):
@@ -461,6 +480,7 @@ def _enter_team(
     name: str,
     max_members: int,
     *,
+    telegram: bool,
     creating: bool = False,
 ) -> tuple[State, str]:
     if not device:
@@ -496,8 +516,12 @@ def _enter_team(
             )
         ).inserted_primary_key[0]
         changed = update(teams).where(teams.c.id == team_id).values(forced=False)
+        metrics = ()
         if creating:
             changed = changed.values(owner_id=user_id)
+            metrics = ("teams", "tg_teams") if telegram else ("teams",)
+        elif telegram:
+            metrics = ("tg_members",)
         db.execute(changed)
         if count == 1:
             joined = db.execute(
@@ -506,7 +530,8 @@ def _enter_team(
                 .values(stats_joined=True)
             )
             if joined.rowcount == 1:
-                _record(db, "joined")
+                metrics += ("joined",)
+        _record(db, *metrics)
     token = secrets.token_urlsafe(32)
     db.execute(
         delete(sessions).where(
@@ -573,11 +598,15 @@ class SQLiteBoard:
             db.exec_driver_sql("BEGIN IMMEDIATE" if write else "BEGIN")
             yield db
 
-    def record_event(self, event: str) -> None:
-        if event not in CLIENT_METRICS:
+    def record_event(self, event: str, *, telegram: bool = False) -> None:
+        if telegram and event in TELEGRAM_EVENTS:
+            metrics = TELEGRAM_EVENTS[event]
+        elif event in CLIENT_METRICS:
+            metrics = (event,)
+        else:
             raise ValueError("Unknown client event")
         with self.transaction(write=True) as db:
-            _record(db, event)
+            _record(db, *metrics)
 
     def statistics(self) -> dict:
         with self.transaction() as db:
@@ -627,7 +656,13 @@ class SQLiteBoard:
             return _viewer(db, token)
 
     def create_team(
-        self, old_token: str, device: str, team_name: str, name: str
+        self,
+        old_token: str,
+        device: str,
+        team_name: str,
+        name: str,
+        *,
+        telegram: bool = False,
     ) -> tuple[State, str]:
         with self.transaction(write=True) as db:
             if (
@@ -641,7 +676,6 @@ class SQLiteBoard:
             team_id = db.execute(
                 insert(teams).values(name=team_name, code=_new_code(db))
             ).inserted_primary_key[0]
-            _record(db, "teams")
             return _enter_team(
                 db,
                 old_token,
@@ -650,10 +684,17 @@ class SQLiteBoard:
                 name,
                 self.limits.max_members,
                 creating=True,
+                telegram=telegram,
             )
 
     def join_team(
-        self, old_token: str, device: str, code: str, name: str
+        self,
+        old_token: str,
+        device: str,
+        code: str,
+        name: str,
+        *,
+        telegram: bool = False,
     ) -> tuple[State, str]:
         normalized = "".join(code.replace("-", "").split()).upper()
         with self.transaction(write=True) as db:
@@ -661,7 +702,13 @@ class SQLiteBoard:
             if team_id is None:
                 raise UnknownTeam
             return _enter_team(
-                db, old_token, device, team_id, name, self.limits.max_members
+                db,
+                old_token,
+                device,
+                team_id,
+                name,
+                self.limits.max_members,
+                telegram=telegram,
             )
 
     def logout(self, token: str) -> State:

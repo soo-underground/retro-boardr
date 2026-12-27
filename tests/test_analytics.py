@@ -19,6 +19,12 @@ ZERO = {
     "rounds": 0,
     "first": 0,
     "repeat": 0,
+    "tg_opens": 0,
+    "tg_invites": 0,
+    "tg_teams": 0,
+    "tg_members": 0,
+    "tg_demo_started": 0,
+    "tg_demo_finished": 0,
 }
 
 
@@ -144,3 +150,33 @@ def test_migration_does_not_count_existing_results(tmp_path):
         assert store.statistics()["totals"] == ZERO
     finally:
         store.engine.dispose()
+
+
+def test_telegram_migration_keeps_daily_history_and_team_flags(board):
+    initial, _ = board.create_team("", "a", "Маяк", "Аня")
+    board.join_team("", "b", initial.team.code, "Макс")
+    board.record_event("demo_started")
+    before = board.statistics()
+    # Simulate the original schema, which already tracks team milestones.
+    with board.transaction(write=True) as db:
+        for key in ZERO:
+            if key.startswith("tg_"):
+                db.exec_driver_sql(f"ALTER TABLE daily_stats DROP COLUMN {key}")
+    board.initialize()
+    board.initialize()
+    assert board.statistics() == before
+    with pytest.raises(ValueError):
+        board.record_event("tg_invite")
+    board.record_event("tg_invite", telegram=True)
+    board.record_event("demo_finished", telegram=True)
+    board.join_team("", "b", initial.team.code, "Макс", telegram=True)
+    assert board.statistics()["totals"] == dict(
+        ZERO,
+        teams=1,
+        joined=1,
+        demo_started=1,
+        demo_finished=1,
+        tg_opens=1,
+        tg_invites=1,
+        tg_demo_finished=1,
+    )

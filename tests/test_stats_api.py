@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 from backend.main import create_app
 
 HOST = "https://board.example.org"
+TELEGRAM = {"X-Retro-Client": "telegram"}
 
 
 @pytest.fixture(autouse=True)
@@ -99,3 +100,68 @@ def test_owner_and_public_counters_have_separate_rate_limits(tmp_path, monkeypat
         denied = api.post("/api/stats", json={"key": key})
         assert denied.status_code == 429 and "retry-after" in denied.headers
         assert api.get("/api/state").is_success
+
+
+def test_telegram_opens_and_demo_are_anonymous_subsets(tmp_path, monkeypatch):
+    key = token_urlsafe(32)
+    monkeypatch.setenv("RETRO_STATS_KEY", key)
+    with client(tmp_path) as api:
+        path = "/api/page-event"
+        for event in ("tg_open", "tg_invite"):
+            assert api.post(path, json={"event": event}).status_code == 422
+        for invalid in (
+            {"event": "tg_invite", "code": "private"},
+            {"event": "tg_teams"},
+            {"event": "tg_members"},
+            {"event": "tg_demo_finished"},
+        ):
+            assert api.post(path, headers=TELEGRAM, json=invalid).status_code == 422
+        for event in ("tg_open", "tg_invite", "demo_started", "demo_finished"):
+            assert (
+                api.post(path, headers=TELEGRAM, json={"event": event}).status_code
+                == 204
+            )
+        assert api.post(path, json={"event": "demo_started"}).status_code == 204
+        assert not api.cookies
+        report = api.post("/api/stats", json={"key": key}).raise_for_status().json()
+        assert {k: v for k, v in report["totals"].items() if v} == {
+            "tg_opens": 2,
+            "tg_invites": 1,
+            "demo_started": 2,
+            "tg_demo_started": 1,
+            "demo_finished": 1,
+            "tg_demo_finished": 1,
+        }
+
+
+def test_telegram_only_counts_successful_new_teams_and_members(tmp_path, monkeypatch):
+    key = token_urlsafe(32)
+    monkeypatch.setenv("RETRO_STATS_KEY", key)
+    monkeypatch.setenv("RETRO_MAX_TEAMS", "2")
+    with client(tmp_path) as api:
+        payload = {"teamName": "Маяк", "name": "Аня"}
+        team = (
+            api.post("/api/teams", headers=TELEGRAM, json=payload)
+            .raise_for_status()
+            .json()["team"]
+        )
+        api.post("/api/teams", json=payload).raise_for_status()
+        assert api.post("/api/teams", headers=TELEGRAM, json=payload).status_code == 409
+        api.cookies.clear()
+        guest = {"code": team["code"], "name": "Макс"}
+        taken = {**guest, "name": "Аня"}
+        assert api.post("/api/join", headers=TELEGRAM, json=taken).status_code == 409
+        api.post("/api/join", headers=TELEGRAM, json=guest).raise_for_status()
+        api.post("/api/logout", json={}).raise_for_status()
+        api.post("/api/join", headers=TELEGRAM, json=guest).raise_for_status()
+        api.post("/api/join", json={**guest, "name": "Оля"}).raise_for_status()
+        api.post(
+            "/api/join", headers=TELEGRAM, json={**guest, "name": "Лев"}
+        ).raise_for_status()
+        report = api.post("/api/stats", json={"key": key}).raise_for_status().json()
+        assert {k: v for k, v in report["totals"].items() if v} == {
+            "teams": 2,
+            "joined": 1,
+            "tg_teams": 1,
+            "tg_members": 2,
+        }

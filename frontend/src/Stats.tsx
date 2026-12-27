@@ -15,9 +15,16 @@ const labels: Record<Metric, string> = {
   cards: 'Созданные карточки',
   likes: 'Лайки',
   matches: 'Мэтчи',
+  tg_opens: 'Открытия Mini App',
+  tg_invites: 'Из них по приглашению',
+  tg_demo_started: 'Начали демо',
+  tg_demo_finished: 'Завершили демо',
+  tg_teams: 'Создали команду',
+  tg_members: 'Вступили в команду',
 }
 const groups: [string, Metric[]][] = [
   ['Знакомство', ['landing', 'demo_started', 'demo_finished']],
+  ['Telegram', ['tg_opens', 'tg_invites', 'tg_demo_started', 'tg_demo_finished', 'tg_teams', 'tg_members']],
   ['Команды', ['teams', 'joined', 'first', 'repeat']],
   ['Активность', ['rounds', 'cards', 'likes', 'matches']],
 ]
@@ -123,6 +130,7 @@ function Dashboard({ report, lock }: { report: Report; lock: () => void }) {
             <p>Для итогов нужны минимум два участника, карточка и голос. Каждый раунд учитывается один раз.</p>
             <p>Первые и повторные итоги учитываем по одному разу на команду с начала сбора. Третий и следующие раунды увеличивают только число раундов с итогами.</p>
             <p>Открытия и запуски могут повторяться. Голоса из демо в активность команд не входят.</p>
+            <p>Демо и новые команды из Telegram уже входят в общие показатели. Вступления считаем только для новых участников, без создателей и повторных входов.</p>
           </div>
         </div>
       </div>
