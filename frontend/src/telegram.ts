@@ -77,18 +77,25 @@ export function telegramInvitation(code: string, bot?: string) {
 }
 
 function post(eventType: string, eventData: object = {}) {
-  if (!mini) return
+  if (!mini) return false
   try {
     if (embedded) {
       window.parent.postMessage(JSON.stringify({ eventType, eventData }), webOrigin)
     } else if (client.TelegramWebviewProxy) {
       client.TelegramWebviewProxy.postEvent(eventType, JSON.stringify(eventData))
-    } else {
-      client.external?.notify?.(JSON.stringify({ eventType, eventData }))
-    }
+    } else if (client.external?.notify) {
+      client.external.notify(JSON.stringify({ eventType, eventData }))
+    } else return false
+    return true
   } catch {
     // A missing or older native bridge must never interrupt a vote.
+    return false
   }
+}
+
+export function shareInvitation(link: string) {
+  if (!mini?.supports(6, 1)) return false
+  return post('web_app_open_tg_link', { path_full: '/share/url?url=' + encodeURIComponent(link) })
 }
 
 export function haptic(kind: 'vote' | 'match') {

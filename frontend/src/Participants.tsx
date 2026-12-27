@@ -1,20 +1,24 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
+  ArrowRight,
   ArrowRightCircle,
+  Bell,
   Check,
   Copy,
   Crown,
   Link2,
   MessagesSquare,
   Send,
+  Share2,
   UserMinus,
   UsersRound,
   X,
 } from 'lucide-react'
 import type { Action, Member, TeamState } from './api'
 import type { Controls } from './useBoard'
-import { mini, telegramInvitation } from './telegram'
+import { mini, shareInvitation, telegramInvitation } from './telegram'
 import { Reminder, TelegramProfile } from './TelegramProfile'
+import './welcome.css'
 
 function cardsWord(n: number) {
   if (n % 100 >= 11 && n % 100 <= 14) return 'карточек'
@@ -61,6 +65,151 @@ function confirmation(
   }
 }
 
+function Invitation({ state }: { state: TeamState }) {
+  const input = useRef<HTMLInputElement>(null)
+  const [copyState, setCopyState] = useState<'copied' | 'manual'>()
+  const telegram = telegramInvitation(state.team.code, state.telegram?.bot)
+  const [useTelegram, setUseTelegram] = useState(Boolean(mini && telegram))
+  const link = useTelegram && telegram ? telegram : location.origin + '/#invite=' + state.team.code
+
+  async function copyLink() {
+    try {
+      await navigator.clipboard.writeText(link)
+      if (input.current?.value === link) setCopyState('copied')
+    } catch {
+      if (input.current?.value !== link) return
+      input.current.focus()
+      input.current.select()
+      setCopyState('manual')
+    }
+  }
+
+  async function share() {
+    setCopyState(undefined)
+    if (shareInvitation(link)) return
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: 'Приглашение на ретро', url: link })
+        return
+      } catch (reason) {
+        // Cancelling the picker should not replace the contents of the clipboard.
+        if (reason instanceof Error && reason.name === 'AbortError') return
+      }
+    }
+    if (input.current?.value === link) await copyLink()
+  }
+
+  return (
+    <div className="invitation">
+      {telegram && (
+        <div className="entry-tabs" role="group" aria-label="Где открыть доску">
+          {['В браузере', 'В Telegram'].map((title, index) => (
+            <button
+              key={title}
+              type="button"
+              aria-pressed={useTelegram === (index === 1)}
+              onClick={() => {
+                setUseTelegram(index === 1)
+                setCopyState(undefined)
+              }}
+            >
+              {title}
+            </button>
+          ))}
+        </div>
+      )}
+      <input
+        ref={input}
+        aria-label="Ссылка-приглашение"
+        readOnly
+        value={link}
+        onFocus={(event) => event.target.select()}
+      />
+      <div className="invite-actions">
+        <button className="primary" onClick={share}>
+          <Share2 size={17} /> Поделиться
+        </button>
+        <button className="secondary" onClick={copyLink} aria-live="polite">
+          {copyState === 'copied' ? <Check size={17} /> : <Copy size={17} />}
+          {copyState === 'copied' ? 'Ссылка скопирована' : 'Скопировать ссылку'}
+        </button>
+      </div>
+      {copyState === 'manual' && <small role="status">Скопируйте выделенную ссылку вручную.</small>}
+    </div>
+  )
+}
+
+export function TeamWelcome({
+  kind,
+  close,
+  state,
+  send,
+  busy,
+}: Props & { kind: 'created' | 'joined'; close: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [error, setError] = useState('')
+  const created = kind === 'created'
+  const dismiss = () => dialog.current?.close()
+
+  useLayoutEffect(() => {
+    dialog.current?.showModal()
+  }, [])
+
+  return (
+    <dialog
+      className="team-dialog team-welcome"
+      ref={dialog}
+      aria-labelledby="welcome-title"
+      onClose={close}
+      onClick={event => {
+        if (event.target === event.currentTarget) dismiss()
+      }}
+    >
+      <section>
+        <button className="icon close" onClick={dismiss} aria-label="Закрыть">
+          <X size={20} />
+        </button>
+        <h2 id="welcome-title">
+          <Check size={20} aria-hidden="true" />
+          {created ? 'Команда создана' : 'Вы в команде'}
+        </h2>
+        <p>Telegram привязан. Теперь доску «{state.team.name}» можно открыть в «Моих командах» с любого устройства.</p>
+        {created && (
+          <div className="welcome-invite">
+            <strong>Позовите коллег</strong>
+            <small>Ссылка даёт доступ ко всем карточкам команды.</small>
+            <Invitation key={state.team.code} state={state} />
+          </div>
+        )}
+        <div className="welcome-notifications">
+          {state.telegram?.enabled ? (
+            <strong role="status"><Check size={17} /> Уведомления включены</strong>
+          ) : (
+            <button
+              className="subtle"
+              disabled={busy}
+              onClick={() => {
+                setError('')
+                void send({ kind: 'telegram/notifications', enabled: true }, setError)
+              }}
+            >
+              <Bell size={17} /> Включить уведомления
+            </button>
+          )}
+          {error && !state.telegram?.enabled ? (
+            <small className="telegram-error" role="alert">{error}</small>
+          ) : (
+            <small>Бот сообщит о новых карточках, мэтчах и итогах ретро.</small>
+          )}
+        </div>
+        <button className={created ? 'secondary' : 'primary'} onClick={dismiss}>
+          Перейти на доску <ArrowRight size={18} />
+        </button>
+      </section>
+    </dialog>
+  )
+}
+
 function TeamDialog({
   panel,
   close,
@@ -69,26 +218,11 @@ function TeamDialog({
   state,
 }: Props & { panel: Panel; close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
-  const input = useRef<HTMLInputElement>(null)
-  const [copyState, setCopyState] = useState<'copied' | 'manual'>()
-  const telegram = telegramInvitation(state.team.code, state.telegram?.bot)
-  const [useTelegram, setUseTelegram] = useState(Boolean(mini && telegram))
-  const link = useTelegram && telegram ? telegram : location.origin + '/#invite=' + state.team.code
   const prompt = panel === 'invite' || panel === 'telegram' ? null : confirmation(panel, state.team.round)
 
   useEffect(() => {
     dialog.current?.showModal()
   }, [])
-
-  async function copyLink() {
-    try {
-      await navigator.clipboard.writeText(link)
-      setCopyState('copied')
-    } catch {
-      input.current?.select()
-      setCopyState('manual')
-    }
-  }
 
   return (
     <dialog
@@ -114,35 +248,7 @@ function TeamDialog({
               По ссылке коллегам останется только представиться. Любой, у кого есть ссылка или код,
               сможет войти в «{state.team.name}» и увидеть карточки.
             </p>
-            {telegram && (
-              <div className="entry-tabs" role="group" aria-label="Где открыть доску">
-                {['В браузере', 'В Telegram'].map((title, index) => (
-                  <button
-                    key={title}
-                    type="button"
-                    aria-pressed={useTelegram === (index === 1)}
-                    onClick={() => {
-                      setUseTelegram(index === 1)
-                      setCopyState(undefined)
-                    }}
-                  >
-                    {title}
-                  </button>
-                ))}
-              </div>
-            )}
-            <input
-              ref={input}
-              aria-label="Ссылка-приглашение"
-              readOnly
-              value={link}
-              onFocus={(event) => event.target.select()}
-            />
-            <button className="primary" onClick={copyLink}>
-              {copyState === 'copied' ? <Check size={18} /> : <Copy size={18} />}
-              {copyState === 'copied' ? 'Ссылка скопирована' : 'Скопировать ссылку'}
-            </button>
-            {copyState === 'manual' && <small>Скопируйте выделенную ссылку вручную.</small>}
+            <Invitation state={state} />
           </>
         ) : (
           <>

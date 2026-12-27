@@ -295,6 +295,52 @@ dialog {
   overflow-wrap: anywhere;
   font-size: 15px;
 }
+.login .entry-guide {
+  margin: -4px 0 16px;
+  font-size: 14px;
+  max-width: none;
+}
+.invite-team {
+  background: var(--pale);
+  color: var(--violet);
+  border-radius: 16px;
+  padding: 7px 14px;
+  margin: 0 auto 12px;
+  display: flex;
+  width: fit-content;
+  align-items: center;
+  gap: 7px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.invite-team svg {
+  flex: none;
+}
+.invited .login h2 {
+  margin-bottom: 8px;
+}
+.invited form .subtle {
+  width: 100%;
+  min-height: 36px;
+  font-size: 14px;
+}
+.invited form .secondary {
+  margin-bottom: 12px;
+}
+.telegram-hint {
+  margin: 12px 0 -6px;
+  text-wrap: pretty;
+}
+.transfer summary {
+  cursor: pointer;
+  margin: 8px auto 0;
+  padding-block: 4px;
+  font-size: 13px;
+  color: var(--subtle);
+}
+.transfer summary + small {
+  margin-top: 6px;
+}
 .entry-tabs {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -586,10 +632,12 @@ dialog p {
   text-align: center;
   overflow-wrap: anywhere;
 }
-.login > .telegram-entry {
-  border-bottom: 1px solid var(--line);
-  margin-bottom: 20px;
-  padding-bottom: 12px;
+.login > .telegram-entry:not(.transfer) {
+  margin-bottom: 16px;
+}
+.login > .transfer {
+  border-top: 1px solid var(--line);
+  margin-top: 4px;
 }
 .other-profiles,
 .team-dialog .telegram-entry {
@@ -1468,7 +1516,7 @@ textarea {
   gap: 16px;
   flex-wrap: wrap;
 }
-.try-demo .primary {
+.try-demo button {
   min-height: 54px;
   padding-inline: 23px;
   font-size: 16px;
@@ -1559,16 +1607,41 @@ textarea {
     font-weight: 590;
   }
   .benefits p {
+    font-size: 13px;
+    line-height: 1.35;
+  }
+  .landing:not(.invited) .benefits p {
     display: none;
   }
   .try-demo {
     justify-content: center;
   }
-  .try-demo .primary {
+  .try-demo button {
     min-height: 48px;
   }
   .landing .login {
     padding: 18px;
+  }
+  .invited .login,
+  .login:has(.telegram-teams) {
+    grid-row: 1;
+  }
+  .invited .intro {
+    padding-block: 6px 12px;
+  }
+  .invited .intro h1 {
+    font-size: 28px;
+  }
+  .invited .benefits {
+    margin-top: 20px;
+  }
+  .invited .login p {
+    font-size: 14px;
+    margin-bottom: 14px;
+  }
+  .invited .other-profiles {
+    margin-top: 8px;
+    padding-top: 8px;
   }
   .landing .crew {
     display: none;
@@ -1589,8 +1662,21 @@ textarea {
   }
 }
 @media (max-width: 460px) {
-  .try-demo {
+  .invited .try-demo {
     flex-direction: column;
     gap: 7px;
+  }
+  .landing:not(.invited) .try-demo small {
+    display: none;
+  }
+  .landing:not(.invited) .entry-guide {
+    font-size: 13px;
+    margin-bottom: 12px;
+  }
+  .landing:not(.invited) .entry-tabs {
+    margin-bottom: 14px;
+  }
+  .landing:not(.invited) .login .primary {
+    margin-top: 16px;
   }
 }

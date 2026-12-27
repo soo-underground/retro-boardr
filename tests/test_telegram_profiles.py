@@ -67,10 +67,20 @@ def state(client):
 def test_without_bot_team_login_still_works_and_telegram_is_unavailable(
     tmp_path, monkeypatch
 ):
-    monkeypatch.delenv(BOT_TOKEN, raising=False)
-    with browser(create_app(tmp_path / "test.db")) as client:
+    monkeypatch.setenv(BOT_TOKEN, f"123456:{secrets.token_urlsafe(32)}")
+    data = signed_data()
+    monkeypatch.delenv(BOT_TOKEN)
+    app = create_app(tmp_path / "test.db")
+    with browser(app) as client, browser(app) as member:
         assert state(client)["telegram"] is None
-        assert post(client, "teams", teamName="Маяк", name="Аня")["telegram"] is None
+        initial = post(client, "teams", teamName="Маяк", name="Аня")
+        assert initial["telegram"] is None
+        code = initial["team"]["code"]
+        for endpoint, body in (("teams", {"teamName": "Юг"}), ("join", {"code": code})):
+            payload = {**body, "name": "Боря", "initData": data}
+            assert member.post("/api/" + endpoint, json=payload).status_code == 401
+        assert state(member)["me"] is None
+        assert post(member, "join", code=code, name="Боря")["telegram"] is None
         assert client.post("/api/telegram/code", json={}).status_code == 404
         response = client.post("/api/telegram/profiles", json={"initData": "test"})
         assert response.status_code == 404
@@ -148,8 +158,20 @@ def test_profiles_are_scoped_to_the_signer_and_restore_the_chosen_team(app):
         )
         profiles = post(phone, "telegram/profiles", initData=data)["profiles"]
         assert sorted(profiles, key=lambda p: p["teamId"]) == [
-            {"teamId": north["id"], "teamName": "Север", "name": "Аня"},
-            {"teamId": south["id"], "teamName": "Юг", "name": "Боря"},
+            {
+                "teamId": north["id"],
+                "teamName": "Север",
+                "name": "Аня",
+                "round": 1,
+                "remaining": 0,
+            },
+            {
+                "teamId": south["id"],
+                "teamName": "Юг",
+                "name": "Боря",
+                "round": 1,
+                "remaining": 0,
+            },
         ]
         assert state(phone)["me"] is None
         for team in (north, south):
@@ -166,6 +188,34 @@ def test_profiles_are_scoped_to_the_signer_and_restore_the_chosen_team(app):
         assert post(phone, "rounds", round=1)["team"]["round"] == 2
         assert state(other)["team"]["round"] == 2
         assert state(owner)["team"]["round"] == 1
+
+
+def test_profiles_only_count_unrated_cards_by_others_in_the_current_round(app):
+    with browser(app) as owner, browser(app) as member, browser(app) as guest:
+        data = signed_data()
+        team = post(owner, "teams", teamName="Маяк", name="Аня", initData=data)["team"]
+        me = post(member, "join", code=team["code"], name="Боря")["me"]
+        post(owner, "cards", text="Своя карточка")
+        card = post(member, "cards", text="Первая")["cards"][-1]
+        post(member, "cards", text="Вторая")
+        profile = {"teamId": team["id"], "teamName": team["name"], "name": "Аня"}
+
+        def profiles():
+            return post(guest, "telegram/profiles", initData=data)["profiles"]
+
+        assert profiles() == [dict(profile, round=1, remaining=2)]
+        owner.put(
+            f"/api/cards/{card['id']}/vote", json={"vote": "dislike"}
+        ).raise_for_status()
+        assert profiles() == [dict(profile, round=1, remaining=1)]
+        updated = post(owner, f"members/{me['id']}/remove")
+        assert profiles() == [dict(profile, round=1, remaining=1)]
+        login = {"code": team["code"], "name": "Аня", "initData": data}
+        assert guest.post("/api/join", json=login).status_code == 404
+        assert state(guest)["me"] is None
+        post(guest, "join", code=updated["team"]["code"], name="Аня", initData=data)
+        post(guest, "rounds", round=1)
+        assert profiles() == [dict(profile, round=2, remaining=0)]
 
 
 def test_link_is_private_and_neither_side_can_replace_an_existing_link(app):
@@ -333,3 +383,132 @@ def test_stats_count_new_links_and_opt_ins_and_one_reminder_per_team_action(app)
             "tg_reminders": 1,
         }
         assert stats["totals"]["tg_sent"] == 0
+
+
+def test_signed_creation_and_join_preserve_identity_votes_and_explicit_consent(app):
+    with browser(app) as owner, browser(app) as member, browser(app) as phone:
+        creator, guest = signed_data(), signed_data(2)
+        created = post(owner, "teams", teamName="Маяк", name="Аня", initData=creator)
+        code = created["team"]["code"]
+        joined = post(member, "join", code=code, name="Боря", initData=guest)
+        assert created["telegram"] == joined["telegram"] == LINKED
+        assert created["team"]["ownerId"] == created["me"]["id"]
+        assert created["me"]["name"] == "Аня" and joined["me"]["name"] == "Боря"
+
+        card = post(member, "cards", text="Тема")["cards"][0]
+        owner.put(
+            f"/api/cards/{card['id']}/vote", json={"vote": "like"}
+        ).raise_for_status()
+        post(owner, "telegram/notifications", initData=creator, enabled=True)
+        assert state(member)["telegram"] == LINKED
+
+        # The supplied nickname belongs to a different participant.
+        restored = post(phone, "join", code=code, name="Боря", initData=creator)
+        assert restored["me"] == created["me"]
+        assert restored["telegram"] == SUBSCRIBED
+        assert restored["cards"][0]["vote"] == "like"
+        assert len(restored["members"]) == 2
+        assert post(phone, "rounds", round=1)["team"]["round"] == 2
+        assert state(owner)["team"]["round"] == 2
+        post(owner, "telegram/unlink")
+        assert state(phone)["me"] is None
+
+        restored = post(phone, "join", code=code, name="Новый ник", initData=guest)
+        assert restored["me"] == joined["me"]
+        assert len(restored["members"]) == 2
+        assert phone.post("/api/rounds", json={"round": 2}).status_code == 403
+        totals = post(phone, "stats", key=os.environ["RETRO_STATS_KEY"])["totals"]
+        assert {k: v for k, v in totals.items() if k.startswith("tg_") and v} == {
+            "tg_teams": 1,
+            "tg_members": 1,
+            "tg_links": 2,
+            "tg_subscriptions": 1,
+        }
+
+
+def test_same_account_can_join_another_team_without_sharing_rights_or_subscription(app):
+    with browser(app) as owner, browser(app) as other, browser(app) as phone:
+        data = signed_data()
+        north = post(owner, "teams", teamName="Север", name="Аня", initData=data)
+        post(owner, "telegram/notifications", initData=data, enabled=True)
+        south = post(other, "teams", teamName="Юг", name="Боря")["team"]
+        code = south["code"]
+        joined = post(phone, "join", code=code, name="Вера", initData=data)
+        assert joined["me"]["id"] != north["me"]["id"]
+        assert joined["telegram"] == LINKED
+        assert phone.post("/api/rounds", json={"round": 1}).status_code == 403
+        assert state(owner)["telegram"] == SUBSCRIBED
+        profiles = post(phone, "telegram/profiles", initData=data)["profiles"]
+        assert {(p["teamId"], p["name"]) for p in profiles} == {
+            (north["team"]["id"], "Аня"),
+            (south["id"], "Вера"),
+        }
+        post(other, f"members/{joined['me']['id']}/remove")
+        old = {"code": code, "name": "Вера", "initData": data}
+        assert owner.post("/api/join", json=old).status_code == 404
+        assert state(owner)["me"] == north["me"]
+        assert state(phone)["me"] is None
+
+
+def test_invalid_launch_does_not_create_team_member_link_or_replace_session(app):
+    with browser(app) as client, browser(app) as other:
+        initial = post(client, "teams", teamName="Север", name="Аня")
+        team = post(other, "teams", teamName="Юг", name="Боря")["team"]
+        client.headers["X-Retro-Client"] = "telegram"
+        for invalid in (
+            "",
+            signed_data(offset=-601),
+            signed_data().replace("8000000001", "8000000002"),
+        ):
+            for endpoint, body in (
+                ("teams", {"teamName": "Маяк"}),
+                ("join", {"code": team["code"]}),
+            ):
+                payload = {**body, "name": "Вера", "initData": invalid}
+                response = client.post("/api/" + endpoint, json=payload)
+                assert response.status_code == 401
+                assert not response.cookies
+        assert state(client)["me"] == initial["me"]
+        assert len(state(other)["members"]) == 1
+        totals = post(client, "stats", key=os.environ["RETRO_STATS_KEY"])["totals"]
+        assert {k: v for k, v in totals.items() if v} == {"teams": 2}
+
+
+def test_signed_join_never_claims_an_unlinked_profile_even_on_original_device(app):
+    with browser(app) as owner, browser(app) as other:
+        original = post(owner, "teams", teamName="Маяк", name="Аня")
+        login = {"code": original["team"]["code"], "name": "АНЯ"}
+        data = signed_data()
+        post(owner, "logout")
+        for client in (owner, other):
+            denied = client.post("/api/join", json={**login, "initData": data})
+            assert denied.status_code == 409
+            assert state(client)["me"] is None
+        assert post(other, "telegram/profiles", initData=data)["profiles"] == []
+        assert (
+            owner.post("/api/join", json={**login, "initData": None}).status_code == 401
+        )
+        regular = post(owner, "join", **login)
+        assert regular["me"] == original["me"]
+        assert regular["telegram"] == UNLINKED
+        assert len(regular["members"]) == 1
+
+
+def test_simultaneous_signed_joins_with_different_names_create_one_profile(app):
+    with browser(app) as owner, browser(app) as phone, browser(app) as tablet:
+        code = post(owner, "teams", teamName="Маяк", name="Аня")["team"]["code"]
+        barrier = Barrier(2, timeout=5)
+        identity = secrets.randbelow(2**51) + 1
+
+        def join(client, name):
+            data = signed_data(identity)
+            barrier.wait()
+            return post(client, "join", code=code, name=name, initData=data)["me"]
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first, second = pool.map(join, (phone, tablet), ("Боря", "Вера"))
+        assert first == second
+        assert state(phone)["me"] == state(tablet)["me"] == first
+        assert len(state(owner)["members"]) == 2
+        totals = post(owner, "stats", key=os.environ["RETRO_STATS_KEY"])["totals"]
+        assert totals["tg_links"] == totals["tg_members"] == totals["joined"] == 1

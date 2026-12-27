@@ -108,9 +108,10 @@ export async function request(action?: Action, state?: Snapshot): Promise<Snapsh
   }
   const { kind, ...body } = action
   const enable = action.kind === 'telegram/notifications' && action.enabled
+  const miniEntry = (kind === 'teams' || kind === 'join') && state?.telegram && mini?.initData
   if (enable) await requestWriteAccess()
   if (
-    enable || kind === 'telegram/restore' || kind === 'telegram/link' || kind === 'telegram/redeem'
+    miniEntry || enable || kind === 'telegram/restore' || kind === 'telegram/link' || kind === 'telegram/redeem'
   ) {
     return json(kind, 'POST', { ...body, initData: mini?.initData }, state)
   }
@@ -118,8 +119,12 @@ export async function request(action?: Action, state?: Snapshot): Promise<Snapsh
 }
 
 export interface TelegramProfiles {
-  profiles: { teamId: number; teamName: string; name: string }[]
+  profiles: { teamId: number; teamName: string; name: string; round: number; remaining: number }[]
   avatar: string | null
+}
+
+export function invitation(code: string) {
+  return json<{ teamName: string }>('invitation', 'POST', { code })
 }
 
 export function telegramProfiles(state: Snapshot) {
@@ -156,6 +161,7 @@ async function json<T>(
   const response = await fetch('/api/' + path, {
     method,
     headers,
+    credentials: path === 'invitation' ? 'omit' : 'same-origin',
     redirect: 'error',
     body: JSON.stringify(payload),
     cache: 'no-store',

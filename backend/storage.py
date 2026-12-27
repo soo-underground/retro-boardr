@@ -542,6 +542,16 @@ def _results_after_write(
     return state
 
 
+def _invited_team(db: Connection, code: str) -> tuple[int, str]:
+    normalized = "".join(code.replace("-", "").split()).upper()
+    team = db.execute(
+        select(teams.c.id, teams.c.name).where(teams.c.code == normalized)
+    ).one_or_none()
+    if team is None:
+        raise UnknownTeam
+    return team.id, team.name
+
+
 def _enter_team(
     db: Connection,
     old_token: str,
@@ -550,11 +560,22 @@ def _enter_team(
     name: str,
     max_members: int,
     *,
-    telegram: bool,
+    telegram_source: bool,
+    telegram_id: int | None,
     creating: bool = False,
 ) -> tuple[State, str]:
+    from . import telegram
+
     if not device:
         raise InvalidAction
+    if telegram_id is not None:
+        telegram_source = True
+        if not creating:
+            # A signed identity takes precedence over the requested nickname
+            # and can return even to a full team. Keep the original device.
+            linked = telegram.linked_viewer(db, team_id, telegram_id)
+            if linked is not None:
+                return telegram.login(db, linked, old_token)
     key = normalize("NFC", name.strip()).casefold()
     member = db.execute(
         select(users.c.id, users.c.device_digest).where(
@@ -563,8 +584,12 @@ def _enter_team(
         )
     ).one_or_none()
     if member is not None:
-        if not member.device_digest or not secrets.compare_digest(
-            member.device_digest, _digest(device)
+        # Existing browser profiles require explicit linking, even on the
+        # original device. Auto-link only a newly created membership.
+        if (
+            telegram_id is not None
+            or not member.device_digest
+            or not secrets.compare_digest(member.device_digest, _digest(device))
         ):
             raise NameTaken
         user_id = member.id
@@ -585,12 +610,14 @@ def _enter_team(
                 device_digest=_digest(device),
             )
         ).inserted_primary_key[0]
+        if telegram_id is not None:
+            telegram.bind(db, Viewer(user_id, team_id), telegram_id)
         changed = update(teams).where(teams.c.id == team_id).values(forced=False)
         metrics = ()
         if creating:
             changed = changed.values(owner_id=user_id)
-            metrics = ("teams", "tg_teams") if telegram else ("teams",)
-        elif telegram:
+            metrics = ("teams", "tg_teams") if telegram_source else ("teams",)
+        elif telegram_source:
             metrics = ("tg_members",)
         db.execute(changed)
         if count == 1:
@@ -764,6 +791,7 @@ class SQLiteBoard:
         name: str,
         *,
         telegram: bool = False,
+        telegram_id: int | None = None,
     ) -> tuple[State, str]:
         with self.transaction(write=True) as db:
             if (
@@ -785,8 +813,14 @@ class SQLiteBoard:
                 name,
                 self.limits.max_members,
                 creating=True,
-                telegram=telegram,
+                telegram_source=telegram,
+                telegram_id=telegram_id,
             )
+
+    def invitation_name(self, code: str) -> str:
+        with self.transaction() as db:
+            _, name = _invited_team(db, code)
+            return name
 
     def join_team(
         self,
@@ -796,12 +830,10 @@ class SQLiteBoard:
         name: str,
         *,
         telegram: bool = False,
+        telegram_id: int | None = None,
     ) -> tuple[State, str]:
-        normalized = "".join(code.replace("-", "").split()).upper()
         with self.transaction(write=True) as db:
-            team_id = db.scalar(select(teams.c.id).where(teams.c.code == normalized))
-            if team_id is None:
-                raise UnknownTeam
+            team_id, _ = _invited_team(db, code)
             return _enter_team(
                 db,
                 old_token,
@@ -809,7 +841,8 @@ class SQLiteBoard:
                 team_id,
                 name,
                 self.limits.max_members,
-                telegram=telegram,
+                telegram_source=telegram,
+                telegram_id=telegram_id,
             )
 
     def logout(self, token: str) -> State:

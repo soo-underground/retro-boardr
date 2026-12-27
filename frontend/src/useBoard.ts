@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { listen, request, type Action, type Snapshot } from './api'
+import { mini } from './telegram'
 
 export type Controls = Pick<ReturnType<typeof useBoard>, 'send' | 'busy'>
 
@@ -14,6 +15,7 @@ export function useBoard() {
   const [error, setError] = useState('')
   const [offline, setOffline] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [welcome, setWelcome] = useState<{ userId: number; kind: 'created' | 'joined' }>()
   const writing = useRef(false)
   const serial = useRef(0)
 
@@ -44,7 +46,14 @@ export function useBoard() {
       setBusy(true)
       setError('')
       try {
-        setState(await request(action, state))
+        const next = await request(action, state)
+        setState(next)
+        if (mini?.initData && next.me && next.telegram?.linked &&
+            (action.kind === 'teams' || action.kind === 'join')) {
+          setWelcome({ userId: next.me.id, kind: action.kind === 'teams' ? 'created' : 'joined' })
+        } else if (next.me?.id !== state?.me?.id) {
+          setWelcome(undefined)
+        }
         setOffline(false)
         return true
       } catch (reason) {
@@ -60,5 +69,9 @@ export function useBoard() {
     [refresh, state],
   )
 
-  return { state, send, busy, error, offline, refresh, clearError: () => setError('') }
+  return {
+    state, send, busy, error, offline, refresh, clearError: () => setError(''),
+    welcome: welcome?.userId === state?.me?.id ? welcome?.kind : undefined,
+    closeWelcome: () => setWelcome(undefined),
+  }
 }

@@ -57,6 +57,9 @@ test('гость Mini App меняет ник и голосует вместе �
     const events = await openMiniApp(page, code)
     const haptics = () => events.filter((name) => name === 'web_app_trigger_haptic_feedback')
     await expect(page.getByRole('heading', { name: 'Вас пригласили на ретро' })).toBeVisible()
+    await expect(page.locator('.invite-team')).toContainText('Лес')
+    await expect(page.getByText('Сборка шла два часа')).toHaveCount(0)
+    await expect(page.locator('.telegram-hint')).toHaveCount(0)
     const nickname = page.getByLabel('Имя или ник')
     await expect(nickname).toHaveValue('Лиса')
     await nickname.fill('Белка')
@@ -84,6 +87,9 @@ test('гость Mini App меняет ник и голосует вместе �
 
 test('приглашение из tgWebAppStartParam можно отменить до входа', async ({ page }) => {
   await openMiniApp(page, undefined, '?tgWebAppStartParam=' + 'A'.repeat(12))
+  await expect(page.getByRole('alert')).toContainText('Команда не найдена')
+  await expect(page.getByLabel('Имя или ник')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Попробовать одному' })).toBeVisible()
   await page.getByRole('button', { name: 'Ввести другой код или создать команду' }).click()
   await expect(page.getByLabel('Название команды')).toBeVisible()
   expect(new URL(page.url()).searchParams.has('tgWebAppStartParam')).toBe(false)

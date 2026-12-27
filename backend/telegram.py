@@ -1,4 +1,4 @@
-"""Verify signed Mini App launches and bind them to existing team members."""
+"""Verify signed Mini App launches and bind them to team members."""
 
 import hmac
 import json
@@ -8,7 +8,7 @@ from time import time
 from typing import NamedTuple
 from urllib.parse import parse_qsl
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.engine import Connection
 
@@ -17,12 +17,14 @@ from .domain import State
 from .storage import (
     SQLiteBoard,
     Viewer,
+    cards,
     sessions,
     teams,
     telegram_codes,
     telegram_logins,
     telegram_profiles,
     users,
+    votes,
 )
 
 CODE_TTL = 300
@@ -97,7 +99,20 @@ def verify(init_data: str, token: str) -> Identity:
     return Identity(uid, photo)
 
 
-def _bind(db: Connection, viewer: Viewer, telegram_id: int) -> None:
+def linked_viewer(db: Connection, team_id: int, telegram_id: int) -> Viewer | None:
+    user_id = db.scalar(
+        select(telegram_profiles.c.user_id)
+        .join(users, users.c.id == telegram_profiles.c.user_id)
+        .where(
+            telegram_profiles.c.telegram_id == telegram_id,
+            telegram_profiles.c.team_id == team_id,
+            users.c.team_id == team_id,
+        )
+    )
+    return Viewer(user_id, team_id) if user_id is not None else None
+
+
+def bind(db: Connection, viewer: Viewer, telegram_id: int) -> None:
     result = db.execute(
         insert(telegram_profiles)
         .values(user_id=viewer.id, team_id=viewer.team_id, telegram_id=telegram_id)
@@ -116,7 +131,7 @@ def _bind(db: Connection, viewer: Viewer, telegram_id: int) -> None:
     db.execute(delete(telegram_codes).where(telegram_codes.c.user_id == viewer.id))
 
 
-def _login(db: Connection, viewer: Viewer, old_token: str) -> tuple[State, str]:
+def login(db: Connection, viewer: Viewer, old_token: str) -> tuple[State, str]:
     # The initial browser still owns its device cookie after a Telegram login.
     token = storage._new_session(db, old_token, viewer.id)
     db.execute(insert(telegram_logins).values(digest=storage._digest(token)))
@@ -133,14 +148,36 @@ class Profiles:
                 select(
                     teams.c.id.label("teamId"),
                     teams.c.name.label("teamName"),
+                    teams.c.round_number.label("round"),
                     users.c.name,
+                    (func.count(cards.c.id) - func.count(votes.c.card_id)).label(
+                        "remaining"
+                    ),
                 )
                 .select_from(telegram_profiles)
                 .join(users, users.c.id == telegram_profiles.c.user_id)
                 .join(teams, teams.c.id == users.c.team_id)
+                # Keep empty rounds and cards whose author has left (NULL).
+                .outerjoin(
+                    cards,
+                    (cards.c.team_id == teams.c.id)
+                    & (cards.c.round_number == teams.c.round_number)
+                    & cards.c.author_id.is_distinct_from(users.c.id),
+                )
+                .outerjoin(
+                    votes,
+                    (votes.c.card_id == cards.c.id) & (votes.c.user_id == users.c.id),
+                )
                 .where(
                     telegram_profiles.c.telegram_id == identity.id,
                     telegram_profiles.c.team_id == teams.c.id,
+                )
+                .group_by(
+                    teams.c.id,
+                    teams.c.name,
+                    teams.c.round_number,
+                    users.c.id,
+                    users.c.name,
                 )
                 .order_by(teams.c.id)
             )
@@ -153,23 +190,15 @@ class Profiles:
         self, token: str, identity: Identity, team_id: int
     ) -> tuple[State, str]:
         with self.store.transaction(write=True) as db:
-            user_id = db.scalar(
-                select(telegram_profiles.c.user_id)
-                .join(users, users.c.id == telegram_profiles.c.user_id)
-                .where(
-                    telegram_profiles.c.telegram_id == identity.id,
-                    telegram_profiles.c.team_id == team_id,
-                    users.c.team_id == team_id,
-                )
-            )
-            if user_id is None:
+            viewer = linked_viewer(db, team_id, identity.id)
+            if viewer is None:
                 raise WrongProfile
-            return _login(db, Viewer(user_id, team_id), token)
+            return login(db, viewer, token)
 
     def link(self, token: str, identity: Identity) -> State:
         with self.store.transaction(write=True) as db:
             viewer = storage._require_viewer(db, token)
-            _bind(db, viewer, identity.id)
+            bind(db, viewer, identity.id)
             return storage._state(db, viewer)
 
     def code(self, token: str) -> dict:
@@ -217,8 +246,8 @@ class Profiles:
             if row is None:
                 raise InvalidCode
             viewer = Viewer(*row)
-            _bind(db, viewer, identity.id)
-            return _login(db, viewer, token)
+            bind(db, viewer, identity.id)
+            return login(db, viewer, token)
 
     def unlink(self, token: str) -> State:
         with self.store.transaction(write=True) as db:

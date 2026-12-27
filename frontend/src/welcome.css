@@ -1,0 +1,94 @@
+.invitation .entry-tabs,
+.team-dialog .invitation input {
+  margin-bottom: 10px;
+}
+.team-dialog .invitation input {
+  height: 44px;
+  font-size: 15px;
+}
+.invite-actions {
+  display: grid;
+  grid-template-columns: 2fr 3fr;
+  gap: 8px;
+}
+.invite-actions button.primary,
+.invite-actions button.secondary {
+  min-height: 44px;
+  padding: 8px 10px;
+  gap: 7px;
+  font-size: 14px;
+  border-radius: 12px;
+}
+.invitation small {
+  margin-top: 8px;
+}
+.team-welcome #welcome-title,
+.welcome-notifications strong {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.team-welcome #welcome-title svg {
+  background: var(--positive);
+  color: var(--green);
+  flex: none;
+  padding: 5px;
+  height: 30px;
+  width: 30px;
+  border-radius: 50%;
+  stroke-width: 3;
+}
+.team-welcome.team-dialog p {
+  margin: 10px 0 18px;
+  font-size: 14px;
+}
+.welcome-invite {
+  border-block: 1px solid var(--line);
+  padding: 16px 0 18px;
+}
+.welcome-invite > small {
+  margin: 4px 0 12px;
+}
+.welcome-notifications {
+  margin: 10px 0 18px;
+}
+.welcome-notifications strong,
+.welcome-notifications button {
+  min-height: 40px;
+  font-size: 15px;
+}
+.welcome-notifications .subtle {
+  color: var(--violet);
+}
+.welcome-notifications strong {
+  color: var(--green);
+}
+.team-welcome section > .secondary {
+  width: 100%;
+}
+@media (max-width: 440px) {
+  .invite-actions {
+    grid-template-columns: 1fr;
+  }
+  .team-welcome #welcome-title {
+    font-size: 20px;
+    padding-right: 28px;
+  }
+  .team-welcome.team-dialog section {
+    padding: 22px 18px;
+  }
+  .team-welcome.team-dialog .close {
+    top: 18px;
+    right: 12px;
+  }
+  .team-welcome.team-dialog p {
+    margin-bottom: 12px;
+  }
+  .welcome-invite {
+    padding: 12px 0;
+  }
+}
+.team-welcome .close:focus-visible {
+  outline-offset: -2px;
+  outline-width: 2px;
+}

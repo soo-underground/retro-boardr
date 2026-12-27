@@ -14,7 +14,7 @@ import { categoryOrder, recordPageEvent, type Category, type TeamState } from '.
 import { categories } from './categories'
 import { mini, ready } from './telegram'
 import { SoloDemo } from './SoloDemo'
-import { Participants } from './Participants'
+import { Participants, TeamWelcome } from './Participants'
 import { TeamEntry, useInvitation } from './TeamEntry'
 import { useBoard, type Controls } from './useBoard'
 import { Deck } from './Deck'
@@ -84,7 +84,7 @@ function Help({ telegram }: { telegram: boolean }) {
             Новая карточка или участник снова откроют голосование. Выход из профиля сохраняет
             участие и голоса. Для возврата в браузере нужны код команды, прежнее имя и тот же
             профиль браузера с сохранёнными cookie.
-            {telegram && ' В разделе «Профиль Telegram» можно привязать команду и открывать её в Telegram на других устройствах.'}
+            {telegram && ' В Mini App команда автоматически сохраняется в «Моих командах» при создании или входе. В разделе «Профиль Telegram» можно включить уведомления или перенести доступ из браузера.'}
           </p>
         </section>
       </dialog>
@@ -330,8 +330,8 @@ function Header({ children }: { children?: ReactNode }) {
 }
 
 function App() {
-  const { state, send, busy, error, offline, refresh, clearError } = useBoard()
-  const { invite, dismiss } = useInvitation(state?.team?.code)
+  const { state, send, busy, error, offline, refresh, clearError, welcome, closeWelcome } = useBoard()
+  const { invite, dismiss } = useInvitation()
   const [direct, setDirect] = useState<'demo' | 'home' | 'create'>(mini?.demo ? 'demo' : 'home')
   const [opening, setOpening] = useState(Boolean(mini?.teamId && mini.initData))
   const started = useRef(false)
@@ -348,7 +348,8 @@ function App() {
   // The entry form may be below the fold on a phone.
   useLayoutEffect(() => {
     window.scrollTo(0, 0)
-  }, [state?.me?.id, invite])
+  }, [state?.me?.id, invite, welcome])
+  const teamState = state?.me && state.team ? { ...state, team: state.team, me: state.me } : null
   return (
     <>
       <Header>
@@ -390,7 +391,7 @@ function App() {
           onExit={() => setDirect('home')}
           onCreate={state.me ? undefined : () => setDirect('create')}
         />
-      ) : !state.me || !state.team || invite ? (
+      ) : !teamState || invite ? (
         <TeamEntry
           key={invite}
           focusTeam={direct === 'create'}
@@ -401,10 +402,18 @@ function App() {
           send={send}
           busy={busy}
         />
+      ) : welcome ? (
+        <TeamWelcome
+          state={teamState}
+          send={send}
+          busy={busy}
+          kind={welcome}
+          close={closeWelcome}
+        />
       ) : (
         <Workspace
-          key={state.me.id + '/' + state.team.round}
-          state={{ ...state, team: state.team, me: state.me }}
+          key={teamState.me.id + '/' + teamState.team.round}
+          state={teamState}
           send={send}
           busy={busy}
         />

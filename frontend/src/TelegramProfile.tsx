@@ -19,56 +19,21 @@ function TelegramAvatar({ url }: { url: string | null }) {
   )
 }
 
-export function TelegramEntry({
-  state, send, busy, dismiss,
-}: Controls & { state: Snapshot; dismiss?: () => void }) {
-  const [data, setData] = useState<TelegramProfiles>()
+export function BrowserTransfer({
+  send, busy, dismiss, compact,
+}: Controls & { dismiss?: () => void; compact?: boolean }) {
   const [error, setError] = useState('')
   const [showCode, setShowCode] = useState(false)
   const [code, setCode] = useState('')
-  const inTeam = !!state.me && !dismiss
 
-  useEffect(() => {
-    let active = true
+  async function redeem() {
+    const value = code.replace(/[-\s]/g, '').toUpperCase()
     setError('')
-    telegramProfiles(state).then(
-      result => { if (active) setData(result) },
-      reason => { if (active) setError(errorMessage(reason)) },
-    )
-    return () => { active = false }
-    // Ordinary board polling must not replay the signed launch data.
-  }, [state.me?.id, state.telegram?.linked])
-
-  async function enter(action: Action) {
-    setError('')
-    if (await send(action, setError)) dismiss?.()
+    if (value && await send({ kind: 'telegram/redeem', code: value }, setError)) dismiss?.()
   }
-  const teams = data?.profiles.filter(p => !inTeam || p.teamId !== state.team?.id || !state.telegram?.linked)
 
-  return (
-    <div className="telegram-entry">
-      {data && (
-        <strong className="telegram-heading">
-          <TelegramAvatar url={data.avatar} />
-          {teams?.length ? 'Мои команды' : 'Telegram'}{mini?.name && ' · ' + mini.name}
-        </strong>
-      )}
-      {!!teams?.length && (
-        <div className="telegram-teams">
-          {teams.map(({ teamId, teamName, name }) => (
-            <button
-              className="secondary"
-              key={teamId}
-              disabled={busy}
-              onClick={() => enter({ kind: 'telegram/restore', teamId })}
-            >
-              <span>{teamName}<small>{name}</small></span>
-              <ArrowRight size={18} />
-            </button>
-          ))}
-        </div>
-      )}
-      {inTeam && !!teams?.length && <small>При переходе на другую доску черновик пропадёт.</small>}
+  const transfer = (
+    <>
       <button
         className="subtle"
         aria-expanded={showCode}
@@ -80,8 +45,7 @@ export function TelegramEntry({
       {showCode && (
         <form onSubmit={event => {
           event.preventDefault()
-          const value = code.replace(/[-\s]/g, '').toUpperCase()
-          if (value) void enter({ kind: 'telegram/redeem', code: value })
+          void redeem()
         }}>
           <label htmlFor="link-code">Код привязки</label>
           <input
@@ -97,12 +61,76 @@ export function TelegramEntry({
             onChange={event => setCode(event.target.value)}
           />
           <small>
-            Получите одноразовый код в разделе «Профиль Telegram» на своей доске в браузере.
-            Вводите только свой код.
+            Введите свой одноразовый код из браузера. Он действует пять минут.
           </small>
           <button className="primary" disabled={busy || !code.trim()}>Привязать и войти</button>
         </form>
       )}
+      {error && <small className="telegram-error" role="alert">{error}</small>}
+    </>
+  )
+
+  return compact ? transfer : (
+    <details className="transfer telegram-entry">
+      <summary>Уже пользовались retro-bordr в браузере?</summary>
+      <small>Чтобы войти с теми же правами, получите код в разделе «Профиль Telegram» на доске в браузере.</small>
+      {transfer}
+    </details>
+  )
+}
+
+export function TelegramEntry({
+  state, send, busy, dismiss,
+}: Controls & { state: Snapshot; dismiss?: () => void }) {
+  const [data, setData] = useState<TelegramProfiles>()
+  const [error, setError] = useState('')
+  const inTeam = !!state.me && !dismiss
+
+  useEffect(() => {
+    let active = true
+    setError('')
+    telegramProfiles(state).then(
+      result => { if (active) setData(result) },
+      reason => { if (active) setError(errorMessage(reason)) },
+    )
+    return () => { active = false }
+    // Ordinary board polling must not replay the signed launch data.
+  }, [state.me?.id, state.telegram?.linked])
+
+  async function restore(teamId: number) {
+    setError('')
+    if (await send({ kind: 'telegram/restore', teamId }, setError)) dismiss?.()
+  }
+  const teams = data?.profiles.filter(p => !inTeam || p.teamId !== state.team?.id || !state.telegram?.linked)
+
+  return (
+    <div className="telegram-entry">
+      {data && (
+        <strong className="telegram-heading">
+          <TelegramAvatar url={data.avatar} />
+          {teams?.length ? 'Мои команды' : 'Telegram'}{mini?.name && ' · ' + mini.name}
+        </strong>
+      )}
+      {!!teams?.length && (
+        <div className="telegram-teams">
+          {teams.map(({ teamId, teamName, name, round, remaining }) => (
+            <button
+              className="secondary"
+              key={teamId}
+              disabled={busy}
+              onClick={() => restore(teamId)}
+            >
+              <span>
+                {teamName}
+                <small>{name} · Раунд {round} · {remaining ? 'Осталось оценить ' + remaining : 'Всё оценено'}</small>
+              </span>
+              <ArrowRight size={18} />
+            </button>
+          ))}
+        </div>
+      )}
+      {inTeam && !!teams?.length && <small>При переходе на другую доску черновик пропадёт.</small>}
+      {(inTeam || dismiss) && <BrowserTransfer send={send} busy={busy} dismiss={dismiss} compact={inTeam} />}
       {error && <small className="telegram-error" role="alert">{error}</small>}
     </div>
   )

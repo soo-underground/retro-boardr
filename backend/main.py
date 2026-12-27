@@ -43,14 +43,19 @@ class Command(BaseModel):
 
 class Profile(Command):
     name: str = Field(min_length=1, max_length=32, pattern=r"^[^\p{Cc}]+$")
+    initData: SecretStr | None = Field(default=None, max_length=8192)
 
 
 class CreateTeam(Profile):
     teamName: str = Field(min_length=1, max_length=64, pattern=r"^[^\p{Cc}]+$")
 
 
-class JoinTeam(Profile):
+class Invitation(Command):
     code: str = Field(min_length=1, max_length=64)
+
+
+class JoinTeam(Profile, Invitation):
+    pass
 
 
 class NewCard(Command):
@@ -295,10 +300,11 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             != "application/json"
         ):
             return _error(415, "Ожидается JSON.")
-        # Reporting and page counters never read team identities or notify sockets.
+        # These endpoints never read the session or notify board sockets.
         board_write = mutation and request.url.path.rstrip("/") not in {
             "/api/stats",
             "/api/page-event",
+            "/api/invitation",
             "/api/telegram/profiles",
         }
         if board_write:
@@ -506,17 +512,33 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     def remind(request: Request, token: Token, payload: NextRound):
         return {"queued": profiles.remind(token, payload.round)}
 
+    def verified_id(payload: Profile) -> int | None:
+        # Only omission opts into browser login. Never silently downgrade an
+        # invalid launch, including an explicit null or an unconfigured bot.
+        if "initData" not in payload.model_fields_set:
+            return None
+        if payload.initData is None:
+            raise telegram.InvalidLaunch
+        return telegram.verify(payload.initData.get_secret_value(), bot_token).id
+
+    @app.post("/api/invitation")
+    @limiter.limit(f"{limits.joins_per_minute}/minute")
+    def invitation(request: Request, payload: Invitation) -> dict[str, str]:
+        return {"teamName": store.invitation_name(payload.code)}
+
     @app.post("/api/teams")
     @limiter.limit(f"{limits.teams_per_hour}/hour")
     def create_team(
         payload: CreateTeam, request: Request, response: Response, token: Token
     ) -> State:
+        telegram_id = verified_id(payload)
         result = store.create_team(
             token,
             device(request, response),
             payload.teamName,
             payload.name,
             telegram=_telegram_source(request),
+            telegram_id=telegram_id,
         )
         return enter(request, response, result)
 
@@ -525,12 +547,14 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     def join(
         payload: JoinTeam, request: Request, response: Response, token: Token
     ) -> State:
+        telegram_id = verified_id(payload)
         result = store.join_team(
             token,
             device(request, response),
             payload.code,
             payload.name,
             telegram=_telegram_source(request),
+            telegram_id=telegram_id,
         )
         return enter(request, response, result)
 

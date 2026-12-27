@@ -16,9 +16,10 @@ const examples: Pick<Card, 'id' | 'category' | 'text'>[] = [
 type Props = {
   onExit: () => void
   onCreate?: () => void
+  invited?: boolean
 }
 
-export function SoloDemo({ onExit, onCreate }: Props) {
+export function SoloDemo({ onExit, onCreate, invited }: Props) {
   const [votes, setVotes] = useState<Choice[]>([])
   const current = examples[votes.length]
   const finished = votes.length === examples.length
@@ -34,7 +35,7 @@ export function SoloDemo({ onExit, onCreate }: Props) {
     <main className="workspace solo">
       <div className="toolbar">
         <button className="subtle" onClick={onExit}>
-          <ArrowLeft size={17} /> {onCreate ? 'На главную' : 'К доске'}
+          <ArrowLeft size={17} /> {invited ? 'К приглашению' : onCreate ? 'На главную' : 'К доске'}
         </button>
         <span className="tag">
           <UsersRound size={17} /> Демо · Команда «Маяк»
@@ -67,7 +68,8 @@ export function SoloDemo({ onExit, onCreate }: Props) {
                 <RotateCcw size={17} /> Ещё раз
               </button>
               <button className="primary" onClick={onCreate ?? onExit}>
-                {onCreate ? 'Создать команду' : 'К своей доске'} <ArrowRight size={18} />
+                {invited ? 'Вернуться к приглашению' : onCreate ? 'Создать команду' : 'К своей доске'}
+                <ArrowRight size={18} />
               </button>
             </div>
           </div>

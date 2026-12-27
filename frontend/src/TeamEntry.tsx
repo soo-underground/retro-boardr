@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useState } from 'react'
 import {
   ArrowRight,
   CirclePlay,
@@ -10,10 +10,10 @@ import {
   UsersRound,
 } from 'lucide-react'
 import { SoloDemo } from './SoloDemo'
-import { recordPageEvent, type Snapshot } from './api'
+import { invitation, recordPageEvent, type Snapshot } from './api'
 import { mini } from './telegram'
-import { TelegramEntry } from './TelegramProfile'
-import type { Controls } from './useBoard'
+import { BrowserTransfer, TelegramEntry } from './TelegramProfile'
+import { errorMessage, type Controls } from './useBoard'
 import crew from './crew.svg'
 
 function readInvitation() {
@@ -21,7 +21,7 @@ function readInvitation() {
   return value?.replace(/[-\s]/g, '').toUpperCase() ?? ''
 }
 
-export function useInvitation(currentCode?: string) {
+export function useInvitation() {
   const [code, setCode] = useState(readInvitation)
   function dismiss() {
     history.replaceState(history.state, '', location.pathname + location.search)
@@ -32,13 +32,10 @@ export function useInvitation(currentCode?: string) {
     window.addEventListener('hashchange', update)
     return () => window.removeEventListener('hashchange', update)
   }, [])
-  useEffect(() => {
-    if (code && code === currentCode) dismiss()
-  }, [code, currentCode])
-  return { invite: code === currentCode ? '' : code, dismiss }
+  return { invite: code, dismiss }
 }
 
-function Intro({ onTry, busy }: { onTry: () => void; busy: boolean }) {
+function Intro({ onTry, busy, invited }: { onTry: () => void; busy: boolean; invited: boolean }) {
   return (
     <section className="intro" aria-labelledby="headline">
       <h1 id="headline">
@@ -51,7 +48,7 @@ function Intro({ onTry, busy }: { onTry: () => void; busy: boolean }) {
           </span>
           <div>
             <strong>Собирайте темы весь спринт</strong>
-            <p>Записывайте проблемы, идеи и удачи, пока помните детали.</p>
+            <p>Что мешало, что получилось и что хочется улучшить.</p>
           </div>
         </li>
         <li>
@@ -59,8 +56,8 @@ function Intro({ onTry, busy }: { onTry: () => void; busy: boolean }) {
             <Heart />
           </span>
           <div>
-            <strong>Голосуйте свайпом</strong>
-            <p>Один лайк от коллеги — и карточка на итоговой доске.</p>
+            <strong>Свайп вправо — и тема на доске</strong>
+            <p>Для этого хватит одного лайка от коллеги. Смахните влево, чтобы пропустить.</p>
           </div>
         </li>
         <li>
@@ -68,16 +65,16 @@ function Intro({ onTry, busy }: { onTry: () => void; busy: boolean }) {
             <ListChecks />
           </span>
           <div>
-            <strong>Встречайтесь, когда есть что обсудить</strong>
-            <p>Если проблемы и идеи остались без лайков, ретро можно пропустить.</p>
+            <strong>Нет общих тем? Пропустите ретро</strong>
+            <p>Если проблемы и идеи остались без лайков, можно просто порадоваться успехам.</p>
           </div>
         </li>
       </ul>
       <div className="try-demo">
-        <button type="button" className="primary" onClick={onTry} disabled={busy}>
+        <button type="button" className={invited ? 'secondary' : 'primary'} onClick={onTry} disabled={busy}>
           <CirclePlay size={21} /> Попробовать одному
         </button>
-        <small>6 карточек · без регистрации</small>
+        <small>{invited ? '6 примеров · без вступления в команду' : '6 карточек · без регистрации'}</small>
       </div>
     </section>
   )
@@ -93,24 +90,54 @@ type Props = Controls & {
 
 export function TeamEntry({ send, busy, invite, dismiss, clearError, state, focusTeam }: Props) {
   const currentTeam = state.team?.name
-  const showTelegram = mini?.initData && state.telegram
+  const sameTeam = !!invite && invite === state.team?.code
+  const showTelegram = !!(mini?.initData && state.telegram)
+  const [invitedTeam, setInvitedTeam] = useState('')
+  const [previewError, setPreviewError] = useState('')
+  const [attempt, setAttempt] = useState(0)
   useEffect(() => {
-    if (!invite) recordPageEvent('landing')
-  }, [invite])
+    if (!invite) {
+      recordPageEvent('landing')
+      return
+    }
+    if (sameTeam) return
+    let active = true
+    setPreviewError('')
+    setInvitedTeam('')
+    invitation(invite).then(
+      result => { if (active) setInvitedTeam(result.teamName) },
+      reason => { if (active) setPreviewError(errorMessage(reason)) },
+    )
+    return () => { active = false }
+  }, [invite, sameTeam, attempt])
   const [screen, setScreen] = useState<'home' | 'demo' | 'newTeam'>(focusTeam ? 'newTeam' : 'home')
   const [create, setCreate] = useState(!invite)
   const [name, setName] = useState(mini?.name ?? '')
   const [teamName, setTeamName] = useState('')
   const [code, setCode] = useState('')
   const [profiles, setProfiles] = useState(false)
-  const canEnter = name.trim() && (create ? teamName.trim() : invite || code.trim())
+  const canEnter = name.trim() && (create ? teamName.trim() : invite ? invitedTeam : code.trim())
   const tabs = ['Создать команду', 'Войти в команду']
+  useLayoutEffect(() => {
+    if (screen === 'home') window.scrollTo(0, 0)
+  }, [screen])
+
+  async function enterTeam() {
+    if (!canEnter) return
+    const entered = await send(
+      create
+        ? { kind: 'teams', teamName: teamName.trim(), name: name.trim() }
+        : { kind: 'join', code: invite || code.trim(), name: name.trim() },
+    )
+    if (entered && invite) dismiss()
+  }
 
   if (screen === 'demo') {
     return (
       <SoloDemo
         onExit={() => setScreen('home')}
-        onCreate={() => {
+        invited={!!invite}
+        onCreate={invite ? undefined : () => {
           setCreate(true)
           setScreen('newTeam')
         }}
@@ -124,28 +151,38 @@ export function TeamEntry({ send, busy, invite, dismiss, clearError, state, focu
       <form
         onSubmit={(event) => {
           event.preventDefault()
-          if (!canEnter) return
-          void send(
-            create
-              ? { kind: 'teams', teamName: teamName.trim(), name: name.trim() }
-              : { kind: 'join', code: invite || code.trim(), name: name.trim() },
-          )
+          void enterTeam()
         }}
       >
-        {(!showTelegram || invite) && <img className="crew" src={crew} alt="" />}
+        {!showTelegram && !invite && <img className="crew" src={crew} alt="" />}
         {invite ? (
           <>
-            <h1>Вас пригласили на ретро</h1>
-            <p>
-              {mini?.name ? 'Проверьте имя или выберите другой ник.' : 'Представьтесь, чтобы открыть доску.'}
-              {currentTeam && (
-                <> Вы выйдете из команды «{currentTeam}». Участие и оценки сохранятся.</>
-              )}
-            </p>
+            {previewError ? (
+              <>
+                <h2>Не удалось открыть приглашение</h2>
+                <p role="alert">{previewError}</p>
+                <button className="secondary" type="button" onClick={() => setAttempt(n => n + 1)}>
+                  Проверить ещё раз
+                </button>
+              </>
+            ) : (
+              <>
+                <div className="invite-team" aria-live="polite">
+                  <UsersRound size={18} /> {sameTeam ? currentTeam : invitedTeam || 'Проверяем приглашение…'}
+                </div>
+                <h2>Вас пригласили на ретро</h2>
+                <p>
+                  {sameTeam
+                    ? <>Вы уже в команде под именем «{state.me?.name}».</>
+                    : 'Добавьте свои темы и оцените карточки коллег. Вместе решите, нужна ли встреча.'}
+                  {currentTeam && !sameTeam && <> При входе вы смените доску. Ваши оценки в «{currentTeam}» сохранятся.</>}
+                </p>
+              </>
+            )}
           </>
         ) : (
           <>
-            <h2>Ретро команды</h2>
+            {!showTelegram && <h2>Ретро команды</h2>}
             <div className="entry-tabs" role="tablist" aria-label="Доступ к доске">
               {tabs.map((label, index) => (
                 <button
@@ -155,7 +192,6 @@ export function TeamEntry({ send, busy, invite, dismiss, clearError, state, focu
                   aria-selected={create === (index === 0)}
                   tabIndex={create === (index === 0) ? 0 : -1}
                   onClick={() => {
-                    setScreen('home')
                     setCreate(index === 0)
                     clearError()
                   }}
@@ -173,6 +209,11 @@ export function TeamEntry({ send, busy, invite, dismiss, clearError, state, focu
                 </button>
               ))}
             </div>
+            <p className="entry-guide">
+              {create ? (
+                <>Пригласите коллег по ссылке{state.telegram ? ' и напоминайте им о голосовании в Telegram.' : ' и откройте итоги, когда будете готовы.'}</>
+              ) : 'Введите код от коллеги, чтобы добавить свои темы и оценить карточки команды.'}
+            </p>
             {create ? (
               <>
                 <label htmlFor="team">Название команды</label>
@@ -211,23 +252,37 @@ export function TeamEntry({ send, busy, invite, dismiss, clearError, state, focu
             )}
           </>
         )}
-        <label htmlFor="nickname">Имя или ник</label>
-        <div className="field">
-          <UserRound size={19} />
-          <input
-            id="nickname"
-            autoComplete="off"
-            placeholder="Например, Саша"
-            required
-            maxLength={32}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-          />
-        </div>
-        <button type="submit" className="primary" disabled={busy || !canEnter}>
-          {create ? 'Создать команду' : 'Войти в команду'} <ArrowRight size={19} />
-        </button>
-        {invite ? (
+        {sameTeam && (
+          <button type="button" className="primary" onClick={dismiss}>
+            Открыть доску <ArrowRight size={19} />
+          </button>
+        )}
+        {!sameTeam && !previewError && (
+          <>
+            <label htmlFor="nickname">Имя или ник</label>
+            <div className="field">
+              <UserRound size={19} />
+              <input
+                id="nickname"
+                autoComplete="off"
+                placeholder="Например, Саша"
+                required
+                maxLength={32}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
+            </div>
+            {showTelegram && (
+              <small className="telegram-hint">
+                Мы привяжем ваш Telegram к команде. Уведомления включаются отдельно.
+              </small>
+            )}
+            <button type="submit" className="primary" disabled={busy || !canEnter}>
+              {create ? 'Создать команду' : 'Войти в команду'} <ArrowRight size={19} />
+            </button>
+          </>
+        )}
+        {invite && !sameTeam && (
           <button
             type="button"
             className="subtle"
@@ -239,7 +294,8 @@ export function TeamEntry({ send, busy, invite, dismiss, clearError, state, focu
           >
             {currentTeam ? 'Остаться на своей доске' : 'Ввести другой код или создать команду'}
           </button>
-        ) : (
+        )}
+        {!invite && !showTelegram && (
           <small>
             {create
               ? 'После создания вы получите код и ссылку для коллег.'
@@ -247,7 +303,8 @@ export function TeamEntry({ send, busy, invite, dismiss, clearError, state, focu
           </small>
         )}
       </form>
-      {showTelegram && invite && (
+      {showTelegram && !invite && <BrowserTransfer send={send} busy={busy} />}
+      {showTelegram && invite && !sameTeam && (
         <details className="other-profiles" onToggle={event => setProfiles(event.currentTarget.open)}>
           <summary>Мои команды в Telegram</summary>
           {profiles && <TelegramEntry state={state} send={send} busy={busy} dismiss={dismiss} />}
@@ -257,16 +314,15 @@ export function TeamEntry({ send, busy, invite, dismiss, clearError, state, focu
   )
 
   return (
-    <main className={invite ? 'welcome' : 'welcome landing'}>
-      {!invite && (
-        <Intro
-          busy={busy}
-          onTry={() => {
-            clearError()
-            setScreen('demo')
-          }}
-        />
-      )}
+    <main className={'welcome landing' + (invite ? ' invited' : '')}>
+      <Intro
+        busy={busy}
+        invited={!!invite}
+        onTry={() => {
+          clearError()
+          setScreen('demo')
+        }}
+      />
       {login}
     </main>
   )
