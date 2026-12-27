@@ -331,6 +331,48 @@ dialog {
   margin: 12px 0 -6px;
   text-wrap: pretty;
 }
+.telegram-option a {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 9px;
+  min-height: 48px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: light-dark(#e4f4ff, #193c55);
+  color: light-dark(#00649d, #8bd6ff);
+  text-decoration: none;
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+}
+.telegram-option a:hover {
+  background: light-dark(#d5eeff, #204b69);
+}
+.telegram-option a:focus-visible {
+  outline: 3px solid #53ade6;
+  outline-offset: 3px;
+}
+.telegram-option small {
+  margin: 8px auto 0;
+  text-wrap: balance;
+  color: var(--subtle);
+}
+.telegram-option span {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 14px 0;
+  font-size: 13px;
+  color: var(--soft);
+}
+.telegram-option span::before,
+.telegram-option span::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
 .transfer summary {
   cursor: pointer;
   margin: 8px auto 0;

@@ -6,12 +6,13 @@ import {
   KeyRound,
   ListChecks,
   PencilLine,
+  Send,
   UserRound,
   UsersRound,
 } from 'lucide-react'
 import { SoloDemo } from './SoloDemo'
 import { invitation, recordPageEvent, type Snapshot } from './api'
-import { mini } from './telegram'
+import { mini, telegramInvitation } from './telegram'
 import { BrowserTransfer, TelegramEntry } from './TelegramProfile'
 import { errorMessage, type Controls } from './useBoard'
 import crew from './crew.svg'
@@ -145,6 +146,25 @@ export function TeamEntry({ send, busy, invite, dismiss, clearError, state, focu
     )
   }
 
+  const telegramUrl = !mini && (!invite || invitedTeam || sameTeam)
+    ? telegramInvitation(invite || (create ? '' : code), state.telegram?.bot)
+    : undefined
+  const telegramOption = telegramUrl && (
+    <div className="telegram-option">
+      <a href={telegramUrl} rel="noreferrer" aria-describedby="telegram-benefits">
+        <Send size={19} aria-hidden="true" /> Открыть в Telegram
+      </a>
+      <small id="telegram-benefits">
+        {invite
+          ? 'В Telegram откроется приглашение в эту же команду.'
+          : state.telegram
+            ? 'Ваши команды сохранятся в профиле. Уведомления — по желанию.'
+            : 'Откройте ретро прямо в приложении Telegram.'}
+      </small>
+      <span>или в браузере</span>
+    </div>
+  )
+
   const login = (
     <div className="panel login">
       {showTelegram && !invite && <TelegramEntry state={state} send={send} busy={busy} />}
@@ -154,7 +174,7 @@ export function TeamEntry({ send, busy, invite, dismiss, clearError, state, focu
           void enterTeam()
         }}
       >
-        {!showTelegram && !invite && <img className="crew" src={crew} alt="" />}
+        {!showTelegram && !invite && !telegramUrl && <img className="crew" src={crew} alt="" />}
         {invite ? (
           <>
             {previewError ? (
@@ -177,12 +197,14 @@ export function TeamEntry({ send, busy, invite, dismiss, clearError, state, focu
                     : 'Добавьте свои темы и оцените карточки коллег. Вместе решите, нужна ли встреча.'}
                   {currentTeam && !sameTeam && <> При входе вы смените доску. Ваши оценки в «{currentTeam}» сохранятся.</>}
                 </p>
+                {telegramOption}
               </>
             )}
           </>
         ) : (
           <>
             {!showTelegram && <h2>Ретро команды</h2>}
+            {telegramOption}
             <div className="entry-tabs" role="tablist" aria-label="Доступ к доске">
               {tabs.map((label, index) => (
                 <button

@@ -13,6 +13,10 @@ function button(page: Page, name: string) {
   return page.getByRole('button', { name, exact: true })
 }
 
+function telegramLink(page: Page) {
+  return page.getByRole('link', { name: 'Открыть в Telegram', exact: true })
+}
+
 async function createTeam(page: Page, mini = false) {
   await page.getByLabel('Название команды').fill('Причал')
   await page.getByLabel('Имя или ник').fill('Парус')
@@ -186,6 +190,43 @@ async function mockTelegram(page: Page, baseURL: string) {
   return { calls, prompts, answer, launch, checkPrivacy, invitation, team: () => profile.team }
 }
 
+test('локальная установка без своего бота не предлагает перейти в публичный Telegram', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByLabel('Название команды')).toBeVisible()
+  await expect(telegramLink(page)).toHaveCount(0)
+})
+
+test('ссылка на Telegram в браузере учитывает код из формы или подтверждённого приглашения', async ({
+  page, baseURL,
+}) => {
+  const app = await mockTelegram(page, baseURL!)
+  const link = telegramLink(page)
+  const start = 'https://t.me/retro_test_bot?startapp'
+  await page.goto('/')
+  await expect(link).toHaveAttribute('href', start)
+  await expect(link).toHaveAttribute('rel', 'noreferrer')
+  await createTeam(page)
+  const { code } = app.team()
+  await button(page, 'Выйти').click()
+  await page.getByRole('tab', { name: 'Войти в команду' }).click()
+  await page.getByLabel('Имя или ник').fill('Лис')
+  const field = page.getByLabel('Код команды')
+  await field.fill(code.slice(0, 6))
+  await expect(link).toHaveAttribute('href', start)
+  await field.fill([code.slice(0, 4), code.slice(4, 8), code.slice(8)].join(' - ').toLowerCase())
+  await expect(link).toHaveAttribute('href', start + '=' + code)
+  await page.getByRole('tab', { name: 'Создать команду' }).click()
+  await page.getByLabel('Название команды').fill('Море')
+  await expect(link).toHaveAttribute('href', start)
+
+  await page.goto('/#invite=' + code)
+  await expect(page.locator('.invite-team')).toContainText('Причал')
+  await expect(link).toHaveAttribute('href', start + '=' + code)
+  await page.goto('/#invite=' + 'A'.repeat(12))
+  await expect(page.getByRole('alert')).toContainText('Команда не найдена')
+  await expect(link).toHaveCount(0)
+})
+
 test('создание команды в Mini App привязывает профиль без подписки и предлагает приглашение', async ({
   page, baseURL,
 }) => {
@@ -193,6 +234,7 @@ test('создание команды в Mini App привязывает про�
   await page.setViewportSize({ width: 360, height: 740 })
   await app.launch(undefined, '6.10')
   await expect(page.getByText(/Мы привяжем ваш Telegram к команде/)).toBeVisible()
+  await expect(telegramLink(page)).toHaveCount(0)
   await createTeam(page, true)
   const welcome = page.getByRole('dialog', { name: 'Команда создана' })
   await expect(welcome).toBeVisible()
@@ -254,6 +296,7 @@ test('по приглашению в Mini App можно попробовать 
     await expect(page.getByRole('heading', { name: 'Вас пригласили на ретро' })).toBeVisible()
     await expect(page.getByText(/Мы привяжем ваш Telegram к команде/)).toBeVisible()
     await expect(page.getByRole('main')).toContainText('Причал')
+    await expect(telegramLink(page)).toHaveCount(0)
     const nickname = page.getByLabel('Имя или ник')
     await expect(nickname).toHaveValue('Лиса')
     await nickname.fill('Белка')

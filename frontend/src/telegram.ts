@@ -11,6 +11,7 @@ type BridgeWindow = Window & {
 
 const client = window as BridgeWindow
 const webOrigin = 'https://web.telegram.org'
+const teamCode = /^[A-HJ-NP-Z2-9]{12}$/i
 export const embedded = window.parent !== window && location.pathname === '/'
 
 function object(value: unknown): Record<string, unknown> {
@@ -48,7 +49,7 @@ function launch() {
     : ''
   const start = data.get('start_param') || url.searchParams.get('tgWebAppStartParam')
     || hash.get('tgWebAppStartParam') || ''
-  const invite = /^[A-HJ-NP-Z2-9]{12}$/i.test(start) ? start.toUpperCase() : ''
+  const invite = teamCode.test(start) ? start.toUpperCase() : ''
   const teamId = /^team_[1-9]\d*$/.test(start) ? Number(start.slice(5)) : undefined
   // Keep the original value only in memory. Never cache Telegram profile data.
   url.searchParams.delete('tgWebAppStartParam')
@@ -80,7 +81,9 @@ export function browserInvitation(code: string) {
 export function telegramInvitation(code: string, bot?: string) {
   if (!bot && invitationOrigin === publicOrigin) bot = 'retro_bordr_bot'
   if (!bot || !/^[a-zA-Z0-9_]+$/.test(bot)) return
-  return 'https://t.me/' + bot + '?startapp' + (code ? '=' + encodeURIComponent(code) : '')
+  // Only a complete team code can travel from the browser form to Telegram.
+  const normalized = code.replace(/[-\s]/g, '').toUpperCase()
+  return 'https://t.me/' + bot + '?startapp' + (teamCode.test(normalized) ? '=' + normalized : '')
 }
 
 function post(eventType: string, eventData: object = {}) {
