@@ -10,6 +10,7 @@ import {
   UsersRound,
 } from 'lucide-react'
 import { SoloDemo } from './SoloDemo'
+import { recordPageEvent } from './api'
 import type { Controls } from './useBoard'
 import crew from './crew.svg'
 
@@ -88,6 +89,9 @@ type Props = Controls & {
 }
 
 export function TeamEntry({ send, busy, invite, dismiss, clearError, currentTeam }: Props) {
+  useEffect(() => {
+    if (!invite) recordPageEvent('landing')
+  }, [invite])
   const [screen, setScreen] = useState<'home' | 'demo' | 'newTeam'>('home')
   const [create, setCreate] = useState(!invite)
   const [name, setName] = useState('')

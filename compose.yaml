@@ -12,6 +12,9 @@ services:
       RETRO_CARDS_PER_MINUTE:
       RETRO_VOTES_PER_MINUTE:
       RETRO_ROUNDS_PER_HOUR:
+      RETRO_STATS_KEY:
+      RETRO_STATS_PER_MINUTE:
+      RETRO_EVENTS_PER_MINUTE:
     ports:
       - "127.0.0.1:${RETRO_PORT:-8080}:8080"
     volumes:

@@ -16,6 +16,8 @@ class Limits(BaseModel):
     cards_per_minute: PositiveInt = 10
     votes_per_minute: PositiveInt = 120
     rounds_per_hour: PositiveInt = 10
+    stats_per_minute: PositiveInt = 5
+    events_per_minute: PositiveInt = 60
 
     @classmethod
     def from_env(cls):

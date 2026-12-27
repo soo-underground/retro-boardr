@@ -1,6 +1,6 @@
-import { useLayoutEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useState } from 'react'
 import { ArrowLeft, ArrowRight, RotateCcw, UsersRound } from 'lucide-react'
-import type { Choice } from './api'
+import { recordPageEvent, type Choice } from './api'
 import { Deck } from './Deck'
 import { Results } from './Results'
 
@@ -17,6 +17,10 @@ type Props = {
 export function SoloDemo({ onExit, onCreate }: Props) {
   const [votes, setVotes] = useState<Choice[]>([])
   const current = examples[votes.length]
+  useEffect(() => {
+    if (!votes.length) recordPageEvent('demo_started')
+    if (votes.length === examples.length) recordPageEvent('demo_finished')
+  }, [votes.length])
   useLayoutEffect(() => {
     if (!votes.length) window.scrollTo(0, 0)
   }, [votes.length])

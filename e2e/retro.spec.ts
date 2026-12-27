@@ -113,13 +113,18 @@ test('переключатель работает при запрете лока
   await expect(page.getByLabel('Имя или ник')).toBeVisible()
 })
 
-test('демо без входа показывает только поддержанные темы и не пишет в API', async ({ page }) => {
+test('демо отправляет только счётчики без имён, оценок и cookie', async ({ page, baseURL }) => {
   const writes: string[] = []
+  const events: object[] = []
   page.on('request', (request) => {
     const path = new URL(request.url()).pathname
-    if (path.startsWith('/api/') && request.method() !== 'GET') writes.push(path)
+    if (path === '/api/page-event') events.push(request.postDataJSON())
+    else if (path.startsWith('/api/') && request.method() !== 'GET') writes.push(path)
   })
+  await page.context().addCookies([{ name: 'probe', value: 'public', url: baseURL! }])
+  const start = page.waitForRequest('**/api/page-event')
   await page.goto('/')
+  expect(await (await start).headerValue('cookie')).toBeNull()
   await page.getByRole('button', { name: 'Попробовать одному' }).click()
   const deck = page.locator('.deck')
   await expect(deck).toContainText('1 из 2')
@@ -141,7 +146,56 @@ test('демо без входа показывает только поддер�
   await expect(page.locator('.topic')).toHaveCount(0)
   await page.getByRole('button', { name: 'Создать команду' }).click()
   await expect(page.getByLabel('Название команды')).toBeFocused()
+  await expect.poll(() => events).toEqual([
+    { event: 'landing' },
+    { event: 'demo_started' },
+    { event: 'demo_finished' },
+    { event: 'demo_started' },
+    { event: 'demo_finished' },
+  ])
   expect(writes).toEqual([])
+})
+
+test('отчёт открывается по отдельному ключу и закрывается при обновлении', async ({ page }) => {
+  const key = process.env.RETRO_E2E_KEY!
+  const writes: string[] = []
+  page.on('request', (request) => {
+    if (request.method() !== 'GET') writes.push(new URL(request.url()).pathname)
+  })
+  await page.goto('/stats')
+  const field = page.getByLabel('Ключ доступа')
+  const open = page.getByRole('button', { name: 'Открыть отчёт' })
+  await field.fill('код команды')
+  await open.click()
+  await expect(page.getByRole('alert')).toHaveText('Неверный ключ доступа.')
+  await expect(field).toHaveValue('')
+  await field.fill(key)
+  await open.click()
+  await expect(page.getByRole('heading', { name: 'Вернулись на второе ретро' })).toBeVisible()
+  await expect(page.locator('.bars button')).toHaveCount(30)
+  await page.getByRole('button', { name: '7 дней' }).click()
+  await expect(page.locator('.bars button')).toHaveCount(7)
+  await page.getByRole('button', { name: /Запуски демо/ }).click()
+  await expect(page.locator('.timeline h2')).toHaveText('Запуски демо')
+  await preview(page, 'stats')
+  await page.setViewportSize({ width: 320, height: 680 })
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await checkHeader(page)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+  await preview(page, 'stats-mobile')
+  await page.reload()
+  await expect(field).toHaveValue('')
+  await page.clock.install()
+  await field.fill(key)
+  await open.click()
+  await expect(page.locator('.report')).toBeVisible()
+  await page.clock.fastForward(15 * 60 * 1000)
+  await expect(field).toHaveValue('')
+  await field.fill(key)
+  await open.click()
+  await page.getByRole('button', { name: 'Закрыть' }).click()
+  await expect(field).toHaveValue('')
+  expect(writes).toEqual(Array(4).fill('/api/stats'))
 })
 
 test('на телефоне из демо можно вернуться к заполненной форме и начать заново', async ({ page }) => {

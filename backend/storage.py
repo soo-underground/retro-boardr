@@ -3,7 +3,7 @@
 import secrets
 import sqlite3
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
 from time import time
@@ -15,6 +15,7 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     Column,
+    Date,
     ForeignKey,
     Index,
     Integer,
@@ -41,8 +42,26 @@ from .domain import Card, Choice, State, Team, User, snapshot
 
 SESSION_TTL = 7 * 24 * 60 * 60
 CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+CLIENT_METRICS = ("landing", "demo_started", "demo_finished")
+METRICS = (
+    *CLIENT_METRICS,
+    "teams",
+    "joined",
+    "cards",
+    "likes",
+    "matches",
+    "rounds",
+    "first",
+    "repeat",
+)
 
 metadata = MetaData()
+daily_stats = Table(
+    "daily_stats",
+    metadata,
+    Column("date", Date, primary_key=True),
+    *(Column(key, Integer, nullable=False, server_default="0") for key in METRICS),
+)
 teams = Table(
     "teams",
     metadata,
@@ -53,6 +72,9 @@ teams = Table(
     Column("owner_id", ForeignKey("users.id")),
     Column("round_number", Integer, nullable=False, server_default="1"),
     Column("forced", Boolean, nullable=False, server_default="0"),
+    Column("stats_joined", Boolean, nullable=False, server_default="0"),
+    Column("stats_counted", Boolean, nullable=False, server_default="0"),
+    Column("stats_rounds", Integer, nullable=False, server_default="0"),
 )
 users = Table(
     "users",
@@ -360,6 +382,77 @@ def _state(db: Connection, viewer: Viewer) -> State:
     )
 
 
+def _record(db: Connection, *metrics: str) -> None:
+    if not metrics:
+        return
+    today = datetime.now(UTC).date()
+    db.execute(
+        insert(daily_stats)
+        .values(date=today, **dict.fromkeys(metrics, 1))
+        .on_conflict_do_update(
+            index_elements=["date"],
+            set_={key: daily_stats.c[key] + 1 for key in metrics},
+        )
+    )
+
+
+def _qualifies(db: Connection, viewer: Viewer, state: State) -> bool:
+    if not state.ready or len(state.members) < 2:
+        return False
+    # Automatic results require voting. A facilitator can also open an empty poll.
+    if not state.team.forced:
+        return True
+    voted = (
+        select(votes.c.card_id)
+        .join(cards)
+        .where(_round_cards(viewer, state.team.round))
+    )
+    return db.scalar(select(voted.exists()))
+
+
+def _migrate_statistics(db: Connection) -> None:
+    if "stats_joined" in {col["name"] for col in inspect(db).get_columns("teams")}:
+        return
+    for column in ("stats_joined", "stats_counted", "stats_rounds"):
+        db.exec_driver_sql(
+            f"ALTER TABLE teams ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0"
+        )
+    # Already-reached milestones must not be attributed to the upgrade day.
+    existing = select(teams.c.id, teams.c.owner_id).where(teams.c.owner_id.is_not(None))
+    for team_id, owner_id in db.execute(existing).all():
+        viewer = Viewer(owner_id, team_id)
+        state = _state(db, viewer)
+        if len(state.members) >= 2:
+            db.execute(
+                update(teams)
+                .where(teams.c.id == team_id)
+                .values(stats_joined=True, stats_counted=_qualifies(db, viewer, state))
+            )
+
+
+def _results_after_write(db: Connection, viewer: Viewer, *metrics: str) -> State:
+    state = _state(db, viewer)
+    if _qualifies(db, viewer, state):
+        # A new card can reopen voting in a round already counted. Only advancing
+        # the round clears this flag, and only the first two milestones are unique.
+        marked = db.execute(
+            update(teams)
+            .where(teams.c.id == viewer.team_id, teams.c.stats_counted.is_(False))
+            .values(stats_counted=True, stats_rounds=teams.c.stats_rounds + 1)
+        )
+        if marked.rowcount == 1:
+            completed = db.scalar(
+                select(teams.c.stats_rounds).where(teams.c.id == viewer.team_id)
+            )
+            metrics += ("rounds",)
+            if completed == 1:
+                metrics += ("first",)
+            elif completed == 2:
+                metrics += ("repeat",)
+    _record(db, *metrics)
+    return state
+
+
 def _enter_team(
     db: Connection,
     old_token: str,
@@ -406,6 +499,14 @@ def _enter_team(
         if creating:
             changed = changed.values(owner_id=user_id)
         db.execute(changed)
+        if count == 1:
+            joined = db.execute(
+                update(teams)
+                .where(teams.c.id == team_id, teams.c.stats_joined.is_(False))
+                .values(stats_joined=True)
+            )
+            if joined.rowcount == 1:
+                _record(db, "joined")
     token = secrets.token_urlsafe(32)
     db.execute(
         delete(sessions).where(
@@ -463,6 +564,7 @@ class SQLiteBoard:
                     )
                 )
             _migrate_ids(db)
+            _migrate_statistics(db)
 
     @contextmanager
     def transaction(self, *, write=False):
@@ -470,6 +572,37 @@ class SQLiteBoard:
         with self.engine.begin() as db:
             db.exec_driver_sql("BEGIN IMMEDIATE" if write else "BEGIN")
             yield db
+
+    def record_event(self, event: str) -> None:
+        if event not in CLIENT_METRICS:
+            raise ValueError("Unknown client event")
+        with self.transaction(write=True) as db:
+            _record(db, event)
+
+    def statistics(self) -> dict:
+        with self.transaction() as db:
+            today = datetime.now(UTC).date()
+            start = today - timedelta(days=29)
+            rows = db.execute(
+                select(daily_stats).where(daily_stats.c.date.between(start, today))
+            ).mappings()
+            by_date = {row["date"]: row for row in rows}
+            sums = [
+                func.coalesce(func.sum(daily_stats.c[key]), 0).label(key)
+                for key in METRICS
+            ]
+            totals = db.execute(select(*sums)).mappings().one()
+            days = []
+            for offset in range(30):
+                day = start + timedelta(days=offset)
+                values = by_date.get(day, {})
+                days.append(
+                    {
+                        "date": day.isoformat(),
+                        **{key: values.get(key, 0) for key in METRICS},
+                    }
+                )
+            return {"days": days, "totals": dict(totals)}
 
     def state(self, token: str, device: str = "") -> State:
         with self.transaction(write=bool(device)) as db:
@@ -508,6 +641,7 @@ class SQLiteBoard:
             team_id = db.execute(
                 insert(teams).values(name=team_name, code=_new_code(db))
             ).inserted_primary_key[0]
+            _record(db, "teams")
             return _enter_team(
                 db,
                 old_token,
@@ -551,7 +685,7 @@ class SQLiteBoard:
                 .where(teams.c.id == viewer.team_id)
                 .values(code=_new_code(db))
             )
-            return _state(db, viewer)
+            return _results_after_write(db, viewer)
 
     def next_round(self, token: str, expected: int) -> State:
         with self.transaction(write=True) as db:
@@ -561,7 +695,7 @@ class SQLiteBoard:
             result = db.execute(
                 update(teams)
                 .where(teams.c.id == viewer.team_id, teams.c.round_number == expected)
-                .values(round_number=expected + 1, forced=False)
+                .values(round_number=expected + 1, forced=False, stats_counted=False)
             )
             if result.rowcount != 1:
                 raise RoundChanged
@@ -583,7 +717,7 @@ class SQLiteBoard:
             db.execute(
                 update(teams).where(teams.c.id == viewer.team_id).values(forced=True)
             )
-            return _state(db, viewer)
+            return _results_after_write(db, viewer)
 
     def add_card(self, token: str, text: str, expected: int | None = None) -> State:
         with self.transaction(write=True) as db:
@@ -611,6 +745,7 @@ class SQLiteBoard:
             db.execute(
                 update(teams).where(teams.c.id == viewer.team_id).values(forced=False)
             )
+            _record(db, "cards")
             return _state(db, viewer)
 
     def vote(self, token: str, card_id: int, choice: Choice) -> State:
@@ -626,20 +761,26 @@ class SQLiteBoard:
                 raise UnknownCard
             if author == viewer.id:
                 raise OwnCard
-            db.execute(
+            changed = db.execute(
                 insert(votes)
                 .values(user_id=viewer.id, card_id=card_id, choice=choice)
                 .on_conflict_do_update(
-                    index_elements=["user_id", "card_id"], set_={"choice": choice}
+                    index_elements=["user_id", "card_id"],
+                    set_={"choice": choice},
+                    where=votes.c.choice != choice,
                 )
             )
-            if choice == "like":
-                db.execute(
+            metrics = []
+            if choice == "like" and changed.rowcount == 1:
+                metrics.append("likes")
+                match = db.execute(
                     insert(card_matches)
                     .values(card_id=card_id, claimed=False)
                     .on_conflict_do_nothing()
                 )
-            return _state(db, viewer)
+                if match.rowcount == 1:
+                    metrics.append("matches")
+            return _results_after_write(db, viewer, *metrics)
 
     def claim_match(self, token: str, card_id: int) -> bool:
         with self.transaction(write=True) as db:

@@ -6,17 +6,17 @@ import os
 import re
 from contextlib import asynccontextmanager
 from pathlib import Path
-from secrets import token_urlsafe
+from secrets import compare_digest, token_urlsafe
 from time import time
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, Header, Request, Response, WebSocket
 from fastapi import Path as PathParam
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
@@ -63,6 +63,15 @@ class Vote(Command):
 
 class NextRound(Command):
     round: int = Field(strict=True, ge=1, lt=2**63 - 1)
+
+
+class PageEvent(Command):
+    event: Literal["landing", "demo_started", "demo_finished"]
+
+
+class ReportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    key: SecretStr = Field(max_length=128)
 
 
 def _origin() -> str:
@@ -153,6 +162,11 @@ ERRORS = {
 
 def create_app(db_path: str | Path | None = None) -> FastAPI:
     limits = Limits.from_env()
+    stats_key = os.getenv("RETRO_STATS_KEY", "")
+    if stats_key and not re.fullmatch(r"[!-~]{24,128}", stats_key):
+        raise ValueError(
+            "RETRO_STATS_KEY must contain 24–128 printable ASCII characters without spaces"
+        )
     store = storage.SQLiteBoard(
         db_path or os.getenv("RETRO_DB_PATH") or DATABASE, limits
     )
@@ -202,12 +216,17 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             return _error(403, "Недопустимый адрес приложения.")
         mutation = request.method not in {"GET", "HEAD"}
         teams = set()
-        if mutation:
-            if (
-                request.headers.get("content-type", "").split(";")[0].strip().lower()
-                != "application/json"
-            ):
-                return _error(415, "Ожидается JSON.")
+        if mutation and (
+            request.headers.get("content-type", "").split(";")[0].strip().lower()
+            != "application/json"
+        ):
+            return _error(415, "Ожидается JSON.")
+        # Reporting and page counters never read team identities or notify sockets.
+        board_write = mutation and request.url.path.rstrip("/") not in {
+            "/api/stats",
+            "/api/page-event",
+        }
+        if board_write:
             current = await run_in_threadpool(store.session_viewer, _session(request))
             request.state.viewer = current
             # A different tab may have switched the shared session since rendering.
@@ -236,7 +255,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
                 f"connect-src 'self' {ws_origin}"
             )
         if (
-            mutation
+            board_write
             and response.status_code == 200
             and not request.url.path.endswith("/match/claim")
         ):
@@ -299,6 +318,23 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     @app.get("/api/health")
     def health():
         return {"ok": True}
+
+    @app.post("/api/page-event", status_code=204)
+    @limiter.limit(f"{limits.events_per_minute}/minute")
+    def page_event(request: Request, payload: PageEvent):
+        store.record_event(payload.event)
+        return Response(status_code=204)
+
+    @app.post("/api/stats")
+    @limiter.limit(f"{limits.stats_per_minute}/minute")
+    def stats(request: Request, payload: ReportRequest):
+        if not stats_key:
+            return _error(404, "Владелец сервиса ещё не настроил доступ к статистике.")
+        if not compare_digest(
+            payload.key.get_secret_value().encode(), stats_key.encode()
+        ):
+            return _error(401, "Неверный ключ доступа.")
+        return store.statistics()
 
     @app.get("/api/state")
     def state(request: Request, response: Response, token: Token) -> State:
@@ -384,6 +420,13 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
 
     static_dir = os.getenv("RETRO_STATIC_DIR")
     if static_dir:
+
+        @app.get("/stats")
+        def stats_page():
+            return FileResponse(
+                Path(static_dir) / "index.html", headers={"X-Robots-Tag": "noindex"}
+            )
+
         app.mount("/", StaticFiles(directory=static_dir, html=True), name="frontend")
     return app
 

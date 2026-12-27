@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState, useRef } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useState, useRef, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   CircleHelp,
@@ -254,6 +254,24 @@ function Workspace({ state, busy, send }: Controls & { state: TeamState }) {
   )
 }
 
+function Header({ children }: { children?: ReactNode }) {
+  return (
+    <header>
+      <div className="nav">
+        <div className="wordmark">
+          <img src={mark} alt="" />
+          <span>retro-bordr</span>
+          <small>ретро с тиндер-механикой</small>
+        </div>
+        <div className="menu">
+          <ThemeToggle />
+          {children}
+        </div>
+      </div>
+    </header>
+  )
+}
+
 function App() {
   const { state, send, busy, error, offline, refresh, clearError } = useBoard()
   const { invite, dismiss } = useInvitation(state?.team?.code)
@@ -263,33 +281,23 @@ function App() {
   }, [state?.me?.id, invite])
   return (
     <>
-      <header>
-        <div className="nav">
-          <div className="wordmark">
-            <img src={mark} alt="" />
-            <span>retro-bordr</span>
-            <small>ретро с тиндер-механикой</small>
-          </div>
-          <div className="menu">
-            <ThemeToggle />
-            <Help />
-            {state?.me && !invite && (
-              <>
-                <span className="username">{state.me.name}</span>
-                <button
-                  className="icon"
-                  title="Выйти"
-                  aria-label="Выйти"
-                  disabled={busy}
-                  onClick={() => send({ kind: 'logout' })}
-                >
-                  <LogOut size={18} />
-                </button>
-              </>
-            )}
-          </div>
-        </div>
-      </header>
+      <Header>
+        <Help />
+        {state?.me && !invite && (
+          <>
+            <span className="username">{state.me.name}</span>
+            <button
+              className="icon"
+              title="Выйти"
+              aria-label="Выйти"
+              disabled={busy}
+              onClick={() => send({ kind: 'logout' })}
+            >
+              <LogOut size={18} />
+            </button>
+          </>
+        )}
+      </Header>
       {(offline || error) && (
         <div role="alert" className="alert">
           <TriangleAlert size={18} />
@@ -329,4 +337,18 @@ function App() {
   )
 }
 
-createRoot(document.getElementById('root')!).render(<App />)
+const Stats = lazy(() => import('./Stats'))
+const isStats = location.pathname === '/stats'
+if (isStats) document.title = 'Статистика · retro-bordr'
+createRoot(document.getElementById('root')!).render(
+  isStats ? (
+    <>
+      <Header />
+      <Suspense fallback={<main className="welcome">Загружаем…</main>}>
+        <Stats />
+      </Suspense>
+    </>
+  ) : (
+    <App />
+  ),
+)

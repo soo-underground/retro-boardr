@@ -1,4 +1,42 @@
 export type Choice = 'like' | 'dislike'
+type PageEvent = 'landing' | 'demo_started' | 'demo_finished'
+export type Metric = PageEvent | 'teams' | 'joined' | 'cards' | 'likes' | 'matches' | 'rounds' | 'first' | 'repeat'
+type Counts = Record<Metric, number>
+export interface Report {
+  days: (Counts & { date: string })[]
+  totals: Counts
+}
+
+// Keep measurements independent of the team session, and never block the UI.
+export function recordPageEvent(event: PageEvent) {
+  void fetch('/api/page-event', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'omit',
+    body: JSON.stringify({ event }),
+    signal: AbortSignal.timeout(5000),
+    keepalive: true,
+  }).catch(() => {})
+}
+
+export async function fetchReport(key: string): Promise<Report> {
+  const response = await fetch('/api/stats', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'omit',
+    cache: 'no-store',
+    redirect: 'error',
+    body: JSON.stringify({ key }),
+    signal: AbortSignal.timeout(8000),
+  }).catch(() => null)
+  if (!response) throw Error('Не удалось связаться с сервером.')
+  if (!response.ok) {
+    const body = await response.json().catch(() => null)
+    throw Error(body?.detail || 'Не удалось открыть статистику.')
+  }
+  return response.json()
+}
+
 export interface User {
   id: number
   name: string
