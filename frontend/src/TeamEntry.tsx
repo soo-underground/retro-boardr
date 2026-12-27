@@ -41,7 +41,7 @@ function Intro({ onTry, busy }: { onTry: () => void; busy: boolean }) {
   return (
     <section className="intro" aria-labelledby="headline">
       <h1 id="headline">
-        На ретро уже есть <span>что обсудить</span>
+        А сегодня ретро <span>точно нужно?</span>
       </h1>
       <ul className="benefits">
         <li>
@@ -50,7 +50,7 @@ function Intro({ onTry, busy }: { onTry: () => void; busy: boolean }) {
           </span>
           <div>
             <strong>Собирайте темы весь спринт</strong>
-            <p>Отмечайте, что мешало работе, пока помните детали.</p>
+            <p>Записывайте проблемы, идеи и удачи, пока помните детали.</p>
           </div>
         </li>
         <li>
@@ -59,7 +59,7 @@ function Intro({ onTry, busy }: { onTry: () => void; busy: boolean }) {
           </span>
           <div>
             <strong>Голосуйте свайпом</strong>
-            <p>Вам тоже мешало? Смахните карточку вправо.</p>
+            <p>Один лайк от коллеги — и карточка на итоговой доске.</p>
           </div>
         </li>
         <li>
@@ -67,8 +67,8 @@ function Intro({ onTry, busy }: { onTry: () => void; busy: boolean }) {
             <ListChecks />
           </span>
           <div>
-            <strong>Начните ретро с готовой повесткой</strong>
-            <p>Одного лайка достаточно, чтобы тема попала на доску.</p>
+            <strong>Встречайтесь, когда есть что обсудить</strong>
+            <p>Если проблемы и идеи остались без лайков, ретро можно пропустить.</p>
           </div>
         </li>
       </ul>
@@ -76,7 +76,7 @@ function Intro({ onTry, busy }: { onTry: () => void; busy: boolean }) {
         <button type="button" className="primary" onClick={onTry} disabled={busy}>
           <CirclePlay size={21} /> Попробовать одному
         </button>
-        <small>Две карточки · без регистрации</small>
+        <small>6 карточек · без регистрации</small>
       </div>
     </section>
   )

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Heart, Sparkle, X } from 'lucide-react'
 import { claimMatch, type Card, type TeamState } from './api'
+import { categories } from './categories'
 import { haptic } from './telegram'
 
 function canShow() {
@@ -74,7 +75,7 @@ export function MatchNotice({ state }: { state: TeamState }) {
           </span>
           <div className="match-copy">
             <strong>У вас мэтч!</strong>
-            <p>Кому-то из команды знакома ваша проблема.</p>
+            <p>{categories[match.category].match}</p>
             <small>«{match.text}»</small>
           </div>
           <button

@@ -1,6 +1,8 @@
 import { embedded, mini } from './telegram'
 
 export type Choice = 'like' | 'dislike'
+export const categoryOrder = ['problem', 'idea', 'good'] as const
+export type Category = (typeof categoryOrder)[number]
 type SiteEvent = 'landing' | 'demo_started' | 'demo_finished'
 type PageEvent = SiteEvent | 'tg_open' | 'tg_invite'
 export type Metric =
@@ -54,6 +56,7 @@ export interface Member extends User {
 export interface Card {
   id: number
   text: string
+  category: Category
   authorId: number
   createdAt: string
   vote: Choice | null
@@ -74,6 +77,7 @@ export interface Snapshot {
   cards: Card[]
   pendingMatchIds: number[]
   ready: boolean
+  meetingNeeded: boolean | null
 }
 
 export type TeamState = Snapshot & { team: Team; me: User }
@@ -84,7 +88,7 @@ export type Action =
   | { kind: 'remove'; id: number }
   | { kind: 'discussion' }
   | { kind: 'rounds'; round: number }
-  | { kind: 'cards'; text: string }
+  | { kind: 'cards'; text: string; category: Category }
   | { kind: 'vote'; id: number; vote: Choice }
 
 export async function request(action?: Action, state?: Snapshot): Promise<Snapshot> {

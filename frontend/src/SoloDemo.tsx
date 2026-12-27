@@ -1,12 +1,16 @@
 import { useEffect, useLayoutEffect, useState } from 'react'
 import { ArrowLeft, ArrowRight, RotateCcw, UsersRound } from 'lucide-react'
-import { recordPageEvent, type Choice } from './api'
+import { recordPageEvent, type Card, type Choice } from './api'
 import { Deck } from './Deck'
 import { Results } from './Results'
 
-const examples = [
-  { id: 1, text: 'Утром три созвона подряд. За задачи садились только после обеда.' },
-  { id: 2, text: 'Два дня ждали ревью и пропустили пятничный релиз.' },
+const examples: Pick<Card, 'id' | 'category' | 'text'>[] = [
+  { id: 1, category: 'problem', text: 'Работу с Волтом усложняют по кд.' },
+  { id: 2, category: 'problem', text: 'В Волте всё слишком открыто. Копируй — не хочу.' },
+  { id: 3, category: 'good', text: 'В пятницу прод не чинили. Успели в четверг.' },
+  { id: 4, category: 'problem', text: 'На ревью закидывают 10к строк слопа.' },
+  { id: 5, category: 'problem', text: 'Никто не ревьюит мои 10к строк слопа.' },
+  { id: 6, category: 'idea', text: 'Давайте разбивать большие PR. Для начала на два по 5к строк.' },
 ]
 
 type Props = {
@@ -17,13 +21,14 @@ type Props = {
 export function SoloDemo({ onExit, onCreate }: Props) {
   const [votes, setVotes] = useState<Choice[]>([])
   const current = examples[votes.length]
+  const finished = votes.length === examples.length
   useEffect(() => {
     if (!votes.length) recordPageEvent('demo_started')
-    if (votes.length === examples.length) recordPageEvent('demo_finished')
-  }, [votes.length])
+    if (finished) recordPageEvent('demo_finished')
+  }, [votes.length, finished])
   useLayoutEffect(() => {
-    if (!votes.length) window.scrollTo(0, 0)
-  }, [votes.length])
+    window.scrollTo(0, 0)
+  }, [finished])
 
   return (
     <main className="workspace solo">
@@ -52,6 +57,9 @@ export function SoloDemo({ onExit, onCreate }: Props) {
           <div className="panel solo-finish">
             <Results
               demo
+              meetingNeeded={examples.some(
+                (card, i) => card.category !== 'good' && votes[i] === 'like',
+              )}
               cards={examples.map((card, i) => ({ ...card, likes: votes[i] === 'like' ? 1 : 0 }))}
             />
             <div className="form-actions">

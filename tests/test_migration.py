@@ -9,6 +9,35 @@ from backend.domain import State
 from backend.storage import NameTaken, SQLiteBoard
 
 
+def test_upgrade_previous_schema_keeps_existing_votes_and_statistics(tmp_path):
+    board = SQLiteBoard(tmp_path / "before-categories.db")
+    try:
+        board.initialize()
+        created, owner = board.create_team("", "a", "Маяк", "Аня")
+        _, guest = board.join_team("", "b", created.team.code, "Макс")
+        issue = board.add_card(owner, "Сборка").cards[0]
+        before = board.vote(guest, issue.id, "like")
+        stats = board.statistics()
+        # Reproduce the last release, with team statistics but no categories.
+        with board.transaction(write=True) as db:
+            db.exec_driver_sql("ALTER TABLE cards DROP COLUMN category")
+        board.engine.dispose()
+        board.initialize()
+        assert board.state(guest) == before
+        assert board.state(owner).pendingMatchIds == [issue.id]
+        assert board.statistics() == stats
+        idea = board.add_card(guest, "Упростить сборку", category="idea").cards[-1]
+        board.vote(owner, idea.id, "like")
+        saved = board.state(guest)
+        assert [c.category for c in saved.cards] == ["problem", "idea"]
+        assert [c.authorId for c in saved.cards] == [created.me.id, saved.me.id]
+        board.engine.dispose()
+        board.initialize()
+        assert board.state(guest) == saved
+    finally:
+        board.engine.dispose()
+
+
 @pytest.mark.parametrize("with_matches", [False, True])
 def test_legacy_board_survives_migration_and_restart(tmp_path, with_matches):
     path = tmp_path / "legacy.db"
@@ -52,6 +81,8 @@ def test_legacy_board_survives_migration_and_restart(tmp_path, with_matches):
     assert saved.team.name == "Маяк" and saved.team.ownerId == saved.me.id == 7
     assert saved.team.round == 1
     assert saved.ready
+    assert saved.meetingNeeded is True
+    assert [card.category for card in saved.cards] == ["problem", "problem"]
     assert [(c.id, c.authorId, c.text, c.vote, c.likes) for c in saved.cards] == [
         (11, 7, "Сборка", None, 1),
         (12, 9, "Доступы", "dislike", 0),
@@ -122,6 +153,8 @@ def test_upgrade_with_retired_member_and_history_keeps_scores_until_reset(tmp_pa
     board.initialize()
     state = board.state("owner", "original")
     assert state.team.round == 2 and state.team.ownerId == 7
+    assert state.meetingNeeded is True
+    assert [card.category for card in state.cards] == ["problem", "problem"]
     assert [member.id for member in state.members] == [7]
     assert [(card.id, card.authorId, card.likes) for card in state.cards] == [
         (11, 7, 1),

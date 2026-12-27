@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { Heart, X, Layers, ArrowLeft, ArrowRight } from 'lucide-react'
+import { Heart, X, ArrowLeft, ArrowRight } from 'lucide-react'
 import type { Card, Choice } from './api'
+import { categories } from './categories'
 import { deckVisible, haptic } from './telegram'
 
 type Props = {
-  card: Pick<Card, 'id' | 'text'>
+  card: Pick<Card, 'id' | 'text' | 'category'>
   remaining: number
   total: number
   busy: boolean
@@ -12,6 +13,7 @@ type Props = {
 }
 
 export function Deck({ card, remaining, total, busy, vote }: Props) {
+  const category = categories[card.category]
   const start = useRef<number | null>(null)
   const [offset, setOffset] = useState(0)
   const [leaving, setLeaving] = useState<Choice>()
@@ -56,9 +58,9 @@ export function Deck({ card, remaining, total, busy, vote }: Props) {
   return (
     <section className="panel deck">
       <div className="progress">
-        <div className="tag">
-          <Layers size={16} />
-          Карточки команды
+        <div className={'tag category ' + category.tint}>
+          <category.Icon size={16} aria-hidden="true" />
+          {category.title}
         </div>
         <span>
           {index + 1} из {total}
@@ -67,12 +69,12 @@ export function Deck({ card, remaining, total, busy, vote }: Props) {
       <div className="track">
         <div style={{ width: ((index + 1) / total) * 100 + '%' }} />
       </div>
-      <h1>Вам это тоже мешало?</h1>
+      <h1>{category.question}</h1>
       <div className={'pile ' + (remaining > 1 ? 'stacked' : '')}>
         <article
           className={[
             'swipe',
-            'tint' + ((card.id - 1) % 4),
+            category.tint,
             hint,
             leaving ? 'gone' : '',
             offset && !leaving ? 'drag' : '',
@@ -106,32 +108,32 @@ export function Deck({ card, remaining, total, busy, vote }: Props) {
           <span className="quote" aria-hidden="true">
             “
           </span>
-          {hint && <b className="stamp">{hint === 'like' ? 'Знакомо' : 'Нет'}</b>}
+          {hint && <b className="stamp">{category[hint]}</b>}
           <p>{card.text}</p>
         </article>
       </div>
       <div className="choices">
         <button
           className="dislike"
-          aria-label="Дизлайк — не мешало"
+          aria-label={'Дизлайк — ' + category.dislike.toLowerCase()}
           disabled={busy || !!leaving}
           onClick={() => pick('dislike')}
         >
           <span>
             <X size={29} strokeWidth={2.8} />
           </span>
-          Не мешало
+          {category.dislike}
         </button>
         <button
           className="like"
-          aria-label="Лайк — тоже мешало"
+          aria-label={'Лайк — ' + category.like.toLowerCase()}
           disabled={busy || !!leaving}
           onClick={() => pick('like')}
         >
           <span>
             <Heart size={25} fill="currentColor" />
           </span>
-          Тоже мешало
+          {category.like}
         </button>
       </div>
       <small className="hint">

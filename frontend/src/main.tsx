@@ -10,7 +10,8 @@ import {
   TriangleAlert,
 } from 'lucide-react'
 import '@fontsource-variable/onest'
-import { recordPageEvent, type TeamState } from './api'
+import { categoryOrder, recordPageEvent, type Category, type TeamState } from './api'
+import { categories } from './categories'
 import { mini, ready } from './telegram'
 import { SoloDemo } from './SoloDemo'
 import { Participants } from './Participants'
@@ -58,23 +59,25 @@ function Help() {
               ссылку или введите код команды и своё имя.
             </li>
             <li>
-              Напишите, что мешало работе. Можно пропустить этот шаг и добавить карточку позже.
+              Расскажите, что мешало, что получилось или что стоит улучшить. Карточку можно
+              добавить в любой момент.
             </li>
             <li>
-              Оцените все чужие карточки. Смахните вправо, если проблема знакома, или влево, если
-              нет.
+              Все карточки коллег собраны в одной колоде. Смахните вправо, чтобы поддержать
+              карточку, или влево, чтобы пройти дальше.
             </li>
             <li>
               При первом лайке автор карточки увидит «У вас мэтч!». Имя проголосовавшего и число
               лайков в уведомлении не показываются.
             </li>
             <li>
-              Когда все закончат, откроется доска с темами, которые получили хотя бы один лайк.
-              Создатель команды может начать обсуждение раньше или удалить участника.
+              На доску попадут карточки хотя бы с одним лайком. Если все проголосовали, а проблемы
+              и идеи остались без лайков, встречу можно пропустить. Хорошее останется на доске.
             </li>
             <li>
-              К следующему ретро создатель может начать новый раунд по прежней ссылке. Карточки,
-              голоса и мэтчи прошлого раунда удалятся безвозвратно.
+              Создатель может открыть итоги досрочно, удалить участника или начать следующий
+              раунд по той же ссылке. При смене раунда все карточки, голоса и мэтчи удалятся
+              безвозвратно.
             </li>
           </ol>
           <p>
@@ -95,28 +98,56 @@ function Composer({
   pending,
   text,
   setText,
+  category,
+  setCategory,
 }: Controls & {
   onClose: () => void
   pending: number
   text: string
   setText: (text: string) => void
+  category: Category
+  setCategory: (category: Category) => void
 }) {
+  const selected = categories[category]
   return (
     <form
       className="panel composer"
       onSubmit={async (e) => {
         e.preventDefault()
-        if (text.trim() && (await send({ kind: 'cards', text: text.trim() }))) onClose()
+        if (text.trim() && (await send({ kind: 'cards', category, text: text.trim() }))) onClose()
       }}
     >
+      <div className="categories" role="radiogroup" aria-label="Категория карточки">
+        {categoryOrder.map((key) => {
+          const { Icon, tint, label } = categories[key]
+          return (
+            <label key={key} className={category === key ? tint : ''}>
+              <input
+                type="radio"
+                name="category"
+                value={key}
+                checked={category === key}
+                onChange={() => setCategory(key)}
+                disabled={busy}
+              />
+              <Icon size={19} aria-hidden="true" />
+              {label}
+            </label>
+          )
+        })}
+      </div>
       <h1>
-        <label htmlFor="issue">Что мешало работе?</label>
+        <label htmlFor="issue">{selected.prompt}</label>
       </h1>
-      <p>Одна ситуация на карточку. Остальные можно добавить позже.</p>
+      <p>
+        {category === 'good'
+          ? 'С лайком карточка попадёт в итоги. Ради неё встречу собирать не придётся.'
+          : 'Одного лайка от коллеги хватит, чтобы обсудить тему на ретро.'}
+      </p>
       <div className="note">
         <textarea
           id="issue"
-          placeholder="Например, долго ждали ревью и не успели выпустить задачу…"
+          placeholder={selected.placeholder}
           autoFocus
           maxLength={500}
           value={text}
@@ -166,6 +197,7 @@ function Workspace({ state, busy, send }: Controls & { state: TeamState }) {
   const pending = others.filter((c) => !c.vote)
   const [composing, setComposing] = useState(mine.length === 0 && !state.ready)
   const [draft, setDraft] = useState('')
+  const [category, setCategory] = useState<Category>('problem')
   useEffect(() => {
     if (state.ready) setComposing(false)
   }, [state.ready])
@@ -192,14 +224,21 @@ function Workspace({ state, busy, send }: Controls & { state: TeamState }) {
               busy={busy}
               text={draft}
               setText={setDraft}
+              category={category}
+              setCategory={setCategory}
               onClose={() => {
                 setComposing(false)
                 setDraft('')
+                setCategory('problem')
               }}
               pending={pending.length}
             />
           ) : state.ready ? (
-            <Results cards={state.cards} forced={state.team.forced} />
+            <Results
+              cards={state.cards}
+              meetingNeeded={state.meetingNeeded}
+              forced={state.team.forced}
+            />
           ) : pending.length ? (
             <Deck
               key={pending[0].id}
@@ -218,7 +257,9 @@ function Workspace({ state, busy, send }: Controls & { state: TeamState }) {
                 Мои карточки <span>{mine.length}</span>
               </summary>
               {mine.map((c) => (
-                <p key={c.id}>{c.text}</p>
+                <div key={c.id} className="decision">
+                  <HistoryCard category={c.category} text={c.text} />
+                </div>
               ))}
             </details>
           )}
@@ -229,14 +270,14 @@ function Workspace({ state, busy, send }: Controls & { state: TeamState }) {
               </summary>
               {rated.map((c) => (
                 <div key={c.id} className="decision">
-                  <p>{c.text}</p>
+                  <HistoryCard category={c.category} text={c.text} />
                   <div className="reactions">
                     {(['dislike', 'like'] as const).map((v) => (
                       <button
                         key={v}
                         disabled={busy}
                         aria-pressed={c.vote === v}
-                        title={v === 'like' ? 'Тоже мешало' : 'Не мешало'}
+                        title={categories[c.category][v]}
                         aria-label={v === 'like' ? 'Лайк' : 'Дизлайк'}
                         className={'icon ' + v}
                         onClick={() => send({ kind: 'vote', id: c.id, vote: v })}
@@ -253,6 +294,18 @@ function Workspace({ state, busy, send }: Controls & { state: TeamState }) {
         <Participants state={state} send={send} busy={busy} />
       </div>
     </main>
+  )
+}
+
+function HistoryCard({ category, text }: { category: Category; text: string }) {
+  const { Icon, title, tint } = categories[category]
+  return (
+    <div>
+      <small className={'tag category ' + tint}>
+        <Icon size={14} aria-hidden="true" /> {title}
+      </small>
+      <p>{text}</p>
+    </div>
   )
 }
 

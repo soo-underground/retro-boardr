@@ -7,6 +7,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 Choice = Literal["like", "dislike"]
+Category = Literal["problem", "good", "idea"]
 
 
 class Team(BaseModel):
@@ -30,6 +31,7 @@ class Member(User):
 class Card(BaseModel):
     id: int
     text: str
+    category: Category = "problem"
     authorId: int
     createdAt: str
     vote: Choice | None = None
@@ -43,6 +45,7 @@ class State(BaseModel):
     cards: list[Card] = Field(default_factory=list)
     pendingMatchIds: list[int] = Field(default_factory=list)
     ready: bool = False
+    meetingNeeded: bool | None = None
 
 
 def snapshot(
@@ -71,6 +74,13 @@ def snapshot(
     ]
     all_voted = len(users) >= 2 and all(m.remaining == 0 for m in members)
     ready = bool(cards) and (team.forced or all_voted)
+    meeting_needed = None
+    if ready:
+        # An early discussion can reveal support, but silence is inconclusive.
+        if any(c.category in ("problem", "idea") and likes[c.id] for c in cards):
+            meeting_needed = True
+        elif all_voted:
+            meeting_needed = False
     return State(
         team=team,
         me=next(u for u in users if u.id == viewer_id),
@@ -90,4 +100,5 @@ def snapshot(
             for card in cards
         ],
         ready=ready,
+        meetingNeeded=meeting_needed,
     )

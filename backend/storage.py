@@ -38,10 +38,11 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.pool import QueuePool
 
 from .config import Limits
-from .domain import Card, Choice, State, Team, User, snapshot
+from .domain import Card, Category, Choice, State, Team, User, snapshot
 
 SESSION_TTL = 7 * 24 * 60 * 60
 CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+CATEGORY_CHECK = "category IN ('problem', 'good', 'idea')"
 CLIENT_METRICS = ("landing", "demo_started", "demo_finished")
 TELEGRAM_EVENTS = {
     "tg_open": ("tg_opens",),
@@ -116,6 +117,13 @@ cards = Table(
     Column("former_author_id", Integer),
     Column("former_likes", Integer, nullable=False, server_default="0"),
     Column("text", String, nullable=False),
+    Column(
+        "category",
+        String,
+        CheckConstraint(CATEGORY_CHECK),
+        nullable=False,
+        server_default="problem",
+    ),
     Column("created_at", String, nullable=False),
     CheckConstraint("(author_id IS NULL) != (former_author_id IS NULL)"),
     sqlite_autoincrement=True,
@@ -234,6 +242,16 @@ def _migrate_rounds(db: Connection) -> None:
     if "round_number" not in {col["name"] for col in inspector.get_columns("cards")}:
         db.exec_driver_sql(
             "ALTER TABLE cards ADD COLUMN round_number INTEGER NOT NULL DEFAULT 1"
+        )
+
+
+def _migrate_categories(db: Connection) -> None:
+    # Older versions only collected problems. Add the field before _migrate_ids
+    # copies legacy rows into the current schema.
+    if "category" not in {col["name"] for col in inspect(db).get_columns("cards")}:
+        db.exec_driver_sql(
+            "ALTER TABLE cards ADD COLUMN category TEXT NOT NULL DEFAULT 'problem' "
+            f"CHECK ({CATEGORY_CHECK})"
         )
 
 
@@ -358,6 +376,7 @@ def _state(db: Connection, viewer: Viewer) -> State:
             select(
                 cards.c.id,
                 cards.c.text,
+                cards.c.category,
                 author_id.label("authorId"),
                 cards.c.former_likes,
                 cards.c.created_at.label("createdAt"),
@@ -578,6 +597,7 @@ class SQLiteBoard:
             metadata.create_all(db)
             _migrate_teams(db)
             _migrate_rounds(db)
+            _migrate_categories(db)
             if first_install:
                 # Do not announce likes that predate the notification feature.
                 db.execute(
@@ -766,7 +786,14 @@ class SQLiteBoard:
             )
             return _results_after_write(db, viewer)
 
-    def add_card(self, token: str, text: str, expected: int | None = None) -> State:
+    def add_card(
+        self,
+        token: str,
+        text: str,
+        expected: int | None = None,
+        *,
+        category: Category = "problem",
+    ) -> State:
         with self.transaction(write=True) as db:
             viewer = _require_viewer(db, token)
             number = _current_round(db, viewer, expected)
@@ -786,6 +813,7 @@ class SQLiteBoard:
                     round_number=number,
                     author_id=viewer.id,
                     text=text,
+                    category=category,
                     created_at=datetime.now(UTC).isoformat(),
                 )
             )

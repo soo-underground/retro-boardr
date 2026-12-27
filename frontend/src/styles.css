@@ -190,7 +190,6 @@ header {
 .hint,
 .people h3,
 .people li,
-.topic > div,
 .topic strong,
 .alert {
   display: flex;
@@ -200,8 +199,7 @@ header {
 .toolbar,
 .progress,
 .form-actions,
-.decision,
-.topic > div {
+.decision {
   justify-content: space-between;
 }
 .nav {
@@ -684,8 +682,51 @@ dialog p {
   gap: 7px;
   font-size: 14px;
   font-weight: 590;
-  color: var(--violet);
   width: max-content;
+}
+.tag:not(.category) {
+  color: var(--violet);
+}
+.category {
+  border-radius: 9px;
+  padding: 5px 9px;
+}
+.categories {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 9px;
+  margin-bottom: 26px;
+}
+.categories label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 48px;
+  border: 1.5px solid var(--line);
+  border-radius: 14px;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  position: relative;
+}
+.categories label:has(:checked) {
+  border-color: currentColor;
+}
+.categories label:has(:focus-visible) {
+  outline: 3px solid #aa92ff;
+  outline-offset: 3px;
+}
+.categories label:hover {
+  border-color: currentColor;
+}
+.categories input {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
 }
 .composer p,
 .waiting p,
@@ -743,7 +784,6 @@ textarea {
 .history summary span {
   margin-left: 5px;
 }
-.history > p,
 .decision {
   border-top: 1px solid var(--line);
   padding: 16px 24px;
@@ -756,6 +796,18 @@ textarea {
 }
 .decision {
   gap: 12px;
+}
+.decision > div:first-child {
+  min-width: 0;
+}
+.decision .category {
+  font-size: 12px;
+  margin-bottom: 7px;
+  padding: 3px 7px;
+  max-width: 100%;
+}
+.decision .category svg {
+  flex: none;
 }
 .reactions {
   gap: 8px;
@@ -933,33 +985,75 @@ textarea {
 .results h1 {
   margin-top: 12px;
 }
-.topics {
+.free-time {
+  background: linear-gradient(140deg, var(--positive), var(--pale));
+  border-radius: 20px;
+  padding: 32px 22px;
+  text-align: center;
+}
+.coffee {
   display: grid;
-  gap: 16px;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  place-items: center;
+  width: 66px;
+  height: 66px;
+  margin: 0 auto 18px;
+  border-radius: 22px;
+  background: var(--surface);
+  color: var(--green);
+  transform: rotate(-7deg);
+  box-shadow: 0 5px 14px #23143e12;
+}
+.free-time p {
+  color: var(--subtle);
+  max-width: 430px;
+  margin: 10px auto 0;
+  text-wrap: balance;
+}
+.result-group {
   margin-top: 24px;
 }
+.result-group h2 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 20px;
+  margin-bottom: 11px;
+}
+.result-group h2 span {
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  width: 32px;
+  height: 32px;
+}
+.topics {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
 .topic {
-  border-radius: 20px;
-  padding: 22px;
-  min-height: 184px;
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  border-radius: 16px;
+  padding: 18px;
   box-shadow:
     inset 0 0 0 1px light-dark(#43206a0b, #ffffff14),
     0 6px 13px #31265707;
 }
-.topic > div {
-  font-weight: 650;
-  font-size: 15px;
+.topic:only-child {
+  grid-column: 1 / -1;
 }
 .topic strong {
+  font-size: 14px;
   gap: 6px;
   padding: 5px 10px;
   border-radius: 10px;
   background: light-dark(#ffffffa8, #130e2566);
 }
 .topic p {
-  font-size: 19px;
-  margin-top: 22px;
+  font-size: 17px;
+  margin-top: 2px;
 }
 @media (max-width: 850px) {
   .workspace {
@@ -1081,6 +1175,17 @@ textarea {
   .waiting p {
     font-size: 15px;
   }
+  .categories {
+    gap: 6px;
+    margin-bottom: 20px;
+  }
+  .categories label {
+    font-size: 13px;
+    gap: 4px;
+    min-height: 58px;
+    flex-direction: column;
+    border-radius: 12px;
+  }
   .note {
     margin: 18px 0;
   }
@@ -1123,10 +1228,15 @@ textarea {
     grid-template-columns: 1fr;
   }
   .topic {
-    min-height: 150px;
+    padding: 15px;
+  }
+  .free-time {
+    padding: 24px 14px;
+  }
+  .free-time h1 {
+    font-size: 25px;
   }
   .decision,
-  .history > p,
   .history summary {
     padding: 15px;
   }
@@ -1284,13 +1394,6 @@ textarea {
 .solo-finish .form-actions {
   margin-top: 20px;
 }
-.solo-finish .topic:only-child {
-  grid-column: 1 / -1;
-  min-height: 0;
-}
-.solo-finish .topics:empty {
-  margin: 0;
-}
 @media (max-width: 1060px) {
   .landing {
     padding-inline: 32px;
@@ -1379,14 +1482,6 @@ textarea {
   .solo .toolbar .tag {
     font-size: 13px;
     gap: 5px;
-  }
-  .solo-finish .topic {
-    min-height: 0;
-    padding: 16px;
-  }
-  .solo-finish .topic p {
-    margin-top: 12px;
-    font-size: 17px;
   }
 }
 @media (max-width: 460px) {

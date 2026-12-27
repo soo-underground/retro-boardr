@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { playDemo } from './demo'
 
 async function openMiniApp(page: Page, start?: string, query = '') {
   const events: string[] = []
@@ -102,10 +103,9 @@ test('прямой запуск демо учитывает прохождени
   })
   await openMiniApp(page, 'demo')
   await expect(page.getByText('Демо · Команда «Маяк»')).toBeVisible()
-  await page.getByRole('button', { name: /^Лайк/ }).click()
-  await expect(page.locator('.deck')).toContainText('2 из 2')
-  await page.getByRole('button', { name: /^Дизлайк/ }).click()
-  await expect(page.locator('.topic')).toHaveCount(1)
+  await playDemo(page, [3])
+  await expect(page.locator('.results h1')).toHaveText('Ретро сегодня не нужно')
+  await expect(page.getByRole('heading', { level: 2, name: 'Что было хорошо' })).toBeVisible()
   await expect.poll(() => events).toEqual(['tg_open', 'demo_started', 'demo_finished'])
   expect(writes).toEqual([])
   await page.getByRole('button', { name: 'Создать команду' }).click()

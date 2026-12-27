@@ -26,7 +26,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from . import storage
 from .config import Limits
-from .domain import Choice, State
+from .domain import Category, Choice, State
 
 DATABASE = Path(__file__).resolve().parents[1] / "data" / "retro.db"
 COOKIE = "retro_session"
@@ -55,6 +55,7 @@ class JoinTeam(Profile):
 
 class NewCard(Command):
     text: str = Field(min_length=1, max_length=500, pattern=r"^[^\x00]+$")
+    category: Category = "problem"
 
 
 class Vote(Command):
@@ -420,7 +421,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     def create_card(
         request: Request, payload: NewCard, token: Token, expected: ExpectedRound = None
     ) -> State:
-        return store.add_card(token, payload.text, expected)
+        return store.add_card(token, payload.text, expected, category=payload.category)
 
     @app.put("/api/cards/{id}/vote")
     @limiter.limit(f"{limits.votes_per_minute}/minute", key_func=_member_key)

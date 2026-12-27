@@ -50,6 +50,7 @@ def assert_guest(snapshot):
     assert snapshot["team"] is None and snapshot["me"] is None
     assert snapshot["members"] == snapshot["cards"] == snapshot["pendingMatchIds"] == []
     assert not snapshot["ready"]
+    assert snapshot["meetingNeeded"] is None
 
 
 def test_invitation_and_names_are_bound_to_the_original_devices(tmp_path):
@@ -127,10 +128,12 @@ def test_only_owner_can_manage_members_and_start_discussion(tmp_path):
 
         started = post(owner, "/api/discussion")
         assert started["ready"] and started["team"]["forced"]
+        assert started["meetingNeeded"] is True
         assert [c["likes"] for c in started["cards"]] == [1, 0]
         assert state(member)["ready"]
         reopened = join(guest, team["code"], "Новый")
         assert not reopened["ready"] and not reopened["team"]["forced"]
+        assert reopened["meetingNeeded"] is None
         assert all(c["likes"] is None for c in state(member)["cards"])
         assert post(owner, "/api/discussion")["ready"]
         reopened = card(member, "Ещё тема")
@@ -169,6 +172,7 @@ def test_new_round_resets_only_the_owners_team_and_preserves_members(tmp_path):
         assert all(m["remaining"] == 0 for m in started["members"])
         assert started["cards"] == started["pendingMatchIds"] == []
         assert not started["ready"]
+        assert started["meetingNeeded"] is None
         assert state(member) == {**started, "me": joined["me"]}
         assert owner.post("/api/discussion", json={}).status_code == 409
 
@@ -421,6 +425,60 @@ def test_each_match_survives_restart_until_claimed(tmp_path):
         assert state(owner)["pendingMatchIds"] == []
 
 
+def test_categories_share_one_deck_and_meeting_follows_current_votes(tmp_path):
+    app = create_app(tmp_path / "test.db")
+    with local_client(app) as owner, local_client(app) as member:
+        created = create_team(owner)
+        assert created["meetingNeeded"] is None
+        joined = join(member, created["team"]["code"])
+        assert joined["meetingNeeded"] is None
+        # A client that predates categories can still post a problem.
+        problem = card(owner, "Сборка")["cards"][0]
+        assert problem["category"] == "problem"
+        post(member, "/api/cards", text="Помогли с ревью", category="good")
+        deck = post(owner, "/api/cards", text="Парное ревью", category="idea")
+        assert [c["category"] for c in deck["cards"]] == ["problem", "good", "idea"]
+        assert [m["remaining"] for m in deck["members"]] == [1, 2]
+        _, good, idea = deck["cards"]
+        assert good["authorId"] == joined["me"]["id"]
+        assert idea["authorId"] == created["me"]["id"]
+        vote(member, problem["id"], "dislike")
+        partial = vote(member, idea["id"], "like")
+        assert partial["meetingNeeded"] is state(owner)["meetingNeeded"] is None
+        assert not partial["ready"] and all(
+            c["likes"] is None for c in partial["cards"]
+        )
+        complete = vote(owner, good["id"], "like")
+        assert complete["ready"] and complete["meetingNeeded"] is True
+        assert [c["likes"] for c in complete["cards"]] == [0, 1, 1]
+        assert state(member)["pendingMatchIds"] == [good["id"]]
+        assert vote(member, idea["id"], "dislike")["meetingNeeded"] is False
+        assert vote(owner, good["id"], "dislike")["meetingNeeded"] is False
+        assert vote(member, problem["id"], "like")["meetingNeeded"] is True
+        assert card(owner, "Новое препятствие")["meetingNeeded"] is None
+
+
+def test_forced_results_do_not_treat_missing_votes_as_rejection(tmp_path):
+    app = create_app(tmp_path / "test.db")
+    with local_client(app) as owner, local_client(app) as member:
+        code = create_team(owner)["team"]["code"]
+        good = post(owner, "/api/cards", text="Быстрый релиз", category="good")[
+            "cards"
+        ][0]
+        assert post(owner, "/api/discussion")["meetingNeeded"] is None
+        join(member, code)
+        idea = post(owner, "/api/cards", text="Убрать ручной шаг", category="idea")[
+            "cards"
+        ][1]
+        vote(member, good["id"], "like")
+        early = post(owner, "/api/discussion")
+        assert early["ready"] and early["team"]["forced"]
+        assert early["cards"][0]["likes"] == 1
+        assert early["meetingNeeded"] is None
+        assert vote(member, idea["id"], "dislike")["meetingNeeded"] is False
+        assert state(owner)["meetingNeeded"] is False
+
+
 def test_two_users_must_vote_on_each_others_cards(tmp_path):
     app = create_app(tmp_path / "test.db")
     with local_client(app) as anna, local_client(app) as max:
@@ -500,6 +558,9 @@ def test_rejected_requests_leave_the_board_unchanged(tmp_path):
         code = create_team(owner)["team"]["code"]
         for text in ("\t", "я" * 501):
             assert owner.post("/api/cards", json={"text": text}).status_code == 422
+        for category in (None, "", "other", "GOOD", 1, ["idea"]):
+            payload = {"text": "Тема", "category": category}
+            assert owner.post("/api/cards", json=payload).status_code == 422
         assert state(owner)["cards"] == []
         original = card(owner, "Нет документации")
         endpoint = f"/api/cards/{original['cards'][0]['id']}/vote"

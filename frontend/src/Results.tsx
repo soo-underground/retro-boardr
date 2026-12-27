@@ -1,44 +1,73 @@
-import { Heart, Layers } from 'lucide-react'
-import type { Card } from './api'
+import { Coffee, Heart, Layers } from 'lucide-react'
+import { categoryOrder, type Card } from './api'
+import { categories } from './categories'
 
 type Props = {
-  cards: Pick<Card, 'id' | 'text' | 'likes'>[]
+  cards: Pick<Card, 'id' | 'text' | 'category' | 'likes'>[]
+  meetingNeeded: boolean | null
   forced?: boolean
   demo?: boolean
 }
 
-export function Results({ cards, forced, demo }: Props) {
+export function Results({ cards, meetingNeeded, forced, demo }: Props) {
   const topics = cards.filter((c) => c.likes).sort((a, b) => b.likes! - a.likes!)
-  const description = demo
-    ? 'Вы выбрали темы для обсуждения. В команде учитываются лайки всех участников.'
-    : 'Эти темы поддержал хотя бы один коллега.'
-  const empty = demo
-    ? 'Обе карточки остались без лайков. Попробуйте ещё раз и поддержите знакомую тему.'
-    : 'Пока ни одна карточка не получила лайк. Можно добавить ещё одну.'
+  const skip = meetingNeeded === false
   return (
     <section className="results">
-      <div className="tag">
-        <Layers size={16} /> Доска ретро
-      </div>
-      <h1>{topics.length ? 'Обсудим вместе' : 'Общих тем пока нет'}</h1>
-      <p>
-        {forced && 'Создатель открыл доску досрочно. Учтены только полученные голоса. '}
-        {topics.length ? description : empty}
-      </p>
-      <div className="topics">
-        {topics.map((c, i) => (
-          <article key={c.id} className={'topic tint' + (i % 4)}>
-            <div>
-              <span>#{i + 1}</span>
-              <strong aria-label={'Лайков ' + c.likes}>
-                <Heart size={16} fill="currentColor" />
-                {c.likes}
-              </strong>
+      {skip ? (
+        <div className="free-time">
+          <div className="coffee">
+            <Coffee size={34} aria-hidden="true" />
+          </div>
+          <h1>Ретро сегодня не нужно</h1>
+          <p>
+            {topics.length
+              ? 'На доске только хорошее. Можно сходить за кофе, пока никто не занял это время.'
+              : 'Ни одна карточка не получила лайк. Время встречи можно оставить себе.'}
+          </p>
+        </div>
+      ) : (
+        <>
+          <div className="tag">
+            <Layers size={16} /> Доска ретро
+          </div>
+          <h1>{meetingNeeded ? 'Обсудим вместе' : 'Итоги по первым голосам'}</h1>
+          <p>
+            {forced && 'Создатель открыл доску досрочно. '}
+            {meetingNeeded === null
+              ? 'Остались карточки без оценки. Пока рано решать, можно ли пропустить встречу.'
+              : demo
+                ? 'Вы поддержали темы для встречи. В команде хватит одного лайка от коллеги.'
+                : 'Начните с проблем и идей, которые набрали больше всего лайков.'}
+          </p>
+        </>
+      )}
+      {categoryOrder.map((key) => {
+        const group = topics.filter((card) => card.category === key)
+        if (!group.length) return null
+        const { Icon, title, tint } = categories[key]
+        return (
+          <section className="result-group" key={key} aria-label={title}>
+            <h2>
+              <span className={tint}>
+                <Icon size={18} aria-hidden="true" />
+              </span>
+              {title}
+            </h2>
+            <div className="topics">
+              {group.map((card) => (
+                <article key={card.id} className={'topic ' + tint}>
+                  <p>{card.text}</p>
+                  <strong aria-label={'Лайков ' + card.likes}>
+                    <Heart size={15} fill="currentColor" />
+                    {card.likes}
+                  </strong>
+                </article>
+              ))}
             </div>
-            <p>{c.text}</p>
-          </article>
-        ))}
-      </div>
+          </section>
+        )
+      })}
     </section>
   )
 }
