@@ -1,9 +1,8 @@
 """Transactional Telegram outbox for the single-process SQLite board."""
 
 import asyncio
-import json
 import logging
-from http.client import HTTPException, HTTPSConnection
+from http.client import HTTPException
 from time import time
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -23,6 +22,7 @@ from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.engine import Connection
 from sqlalchemy.exc import SQLAlchemyError
 
+from . import bot_api
 from .domain import State
 
 if TYPE_CHECKING:
@@ -292,45 +292,15 @@ def _message(db, job) -> Message | None:
     return None
 
 
-class _Rejected(Exception):
-    def __init__(self, status: int):
-        self.status = status
-
-
 def _send(token: str, bot_username: str, message: Message) -> int | None:
-    """Return a retry delay for transient errors. HTTPSConnection never redirects."""
     button = {
         "text": "Открыть доску",
         "url": f"https://t.me/{bot_username}?startapp=team_{message.team_id}",
     }
-    body = json.dumps(
-        {
-            "chat_id": message.chat_id,
-            "text": message.text,
-            "reply_markup": {"inline_keyboard": [[button]]},
-        }
-    )
-    connection = HTTPSConnection("api.telegram.org", timeout=5)
     try:
-        connection.request(
-            "POST",
-            f"/bot{token}/sendMessage",
-            body,
-            {"Content-Type": "application/json"},
-        )
-        response = connection.getresponse()
-        if response.status == 429:
-            try:
-                delay = json.loads(response.read(4096))["parameters"]["retry_after"]
-                return max(1, min(int(delay), 86400))
-            except (ValueError, KeyError, TypeError, OverflowError):
-                return 60
-        if response.status >= 500:
-            return 5
-        if not 200 <= response.status < 300:
-            raise _Rejected(response.status)
-    finally:
-        connection.close()
+        bot_api.send_message(token, message.chat_id, message.text, [button])
+    except bot_api.RetryAfter as error:
+        return error.seconds
     return None
 
 
@@ -359,7 +329,7 @@ def dispatch_one(store: "SQLiteBoard", token: str, bot_username: str) -> bool:
     rejected = None
     try:
         retry = _send(token, bot_username, message)
-    except _Rejected as error:
+    except bot_api.Rejected as error:
         rejected = error.status
         retry = None
     except (OSError, HTTPException):

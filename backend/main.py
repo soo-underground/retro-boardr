@@ -4,7 +4,7 @@ import asyncio
 import math
 import os
 import re
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
 from pathlib import Path
 from secrets import compare_digest, token_urlsafe
 from time import time
@@ -24,7 +24,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import HTTPConnection
 from starlette.websockets import WebSocketDisconnect
 
-from . import notifications, storage, telegram
+from . import bot, notifications, storage, telegram
 from .config import Limits
 from .domain import Category, Choice, State
 
@@ -232,16 +232,19 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             "RETRO_STATS_KEY must contain 24–128 printable ASCII characters without spaces"
         )
     bot_token = os.getenv("RETRO_TELEGRAM_BOT_TOKEN", "")
-    bot = os.getenv("RETRO_TELEGRAM_BOT_USERNAME", "retro_bordr_bot")
+    bot_username = os.getenv("RETRO_TELEGRAM_BOT_USERNAME", "retro_bordr_bot")
+    polling = os.getenv("RETRO_TELEGRAM_POLLING", "1")
     if bot_token:
         if not re.fullmatch(r"[0-9]{1,20}:[A-Za-z0-9_-]{30,128}", bot_token):
             raise ValueError("Invalid RETRO_TELEGRAM_BOT_TOKEN format")
-        if not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_]{1,28}[Bb][Oo][Tt]", bot):
+        if not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_]{1,28}[Bb][Oo][Tt]", bot_username):
             raise ValueError("Invalid RETRO_TELEGRAM_BOT_USERNAME format")
+        if polling not in ("0", "1"):
+            raise ValueError("RETRO_TELEGRAM_POLLING must be 0 or 1")
     store = storage.SQLiteBoard(
         db_path or os.getenv("RETRO_DB_PATH") or DATABASE,
         limits,
-        telegram_bot=bot if bot_token else None,
+        telegram_bot=bot_username if bot_token else None,
     )
     profiles = telegram.Profiles(store)
     # All vote URLs share a counter, regardless of the card ID.
@@ -259,16 +262,19 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         store.initialize()
-        sender = None
+        workers = []
         if bot_token:
-            sender = asyncio.create_task(notifications.run(store, bot_token, bot))
+            workers.append(
+                asyncio.create_task(notifications.run(store, bot_token, bot_username))
+            )
+            if polling == "1":
+                workers.append(asyncio.create_task(bot.run(bot_token, bot_username)))
         try:
             yield
         finally:
-            if sender is not None:
-                sender.cancel()
-                with suppress(asyncio.CancelledError):
-                    await sender
+            for worker in workers:
+                worker.cancel()
+            await asyncio.gather(*workers, return_exceptions=True)
             store.engine.dispose()
 
     app = FastAPI(title="retro-boardr", lifespan=lifespan, openapi_url=None)

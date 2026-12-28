@@ -1,3 +1,4 @@
+import asyncio
 import hmac
 import json
 import os
@@ -11,7 +12,7 @@ from urllib.parse import urlencode
 import pytest
 from fastapi.testclient import TestClient
 
-from backend import notifications, telegram
+from backend import bot, notifications, telegram
 from backend.main import create_app
 
 BOT_TOKEN = "RETRO_TELEGRAM_BOT_TOKEN"
@@ -27,6 +28,7 @@ def app(monkeypatch, tmp_path):
     monkeypatch.delenv("RETRO_TELEGRAM_BOT_USERNAME", raising=False)
     monkeypatch.delenv("RETRO_TELEGRAM_PER_MINUTE", raising=False)
     monkeypatch.setattr(notifications, "run", AsyncMock())
+    monkeypatch.setattr(bot, "run", AsyncMock())
     return create_app(tmp_path / "test.db")
 
 
@@ -62,6 +64,42 @@ def post(client, endpoint, **payload):
 
 def state(client):
     return client.get("/api/state").raise_for_status().json()
+
+
+@pytest.mark.parametrize(
+    "configured,polling,expected",
+    [(False, None, set()), (True, None, {"sender", "bot"}), (True, "0", {"sender"})],
+)
+def test_bot_workers_follow_app_lifespan(
+    tmp_path, monkeypatch, configured, polling, expected
+):
+    if configured:
+        monkeypatch.setenv(BOT_TOKEN, f"123456:{secrets.token_urlsafe(32)}")
+    else:
+        monkeypatch.delenv(BOT_TOKEN, raising=False)
+    monkeypatch.setenv("RETRO_TELEGRAM_BOT_USERNAME", "example_bot")
+    if polling is None:
+        monkeypatch.delenv("RETRO_TELEGRAM_POLLING", raising=False)
+    else:
+        monkeypatch.setenv("RETRO_TELEGRAM_POLLING", polling)
+
+    running = set()
+
+    async def worker(*args):
+        assert args[-1] == "example_bot"
+        name = "sender" if len(args) == 3 else "bot"
+        running.add(name)
+        try:
+            await asyncio.Event().wait()
+        finally:
+            running.remove(name)
+
+    monkeypatch.setattr(notifications, "run", worker)
+    monkeypatch.setattr(bot, "run", worker)
+    with browser(create_app(tmp_path / "test.db")) as client:
+        assert client.get("/api/health").status_code == 200
+        assert running == expected
+    assert not running
 
 
 def test_without_bot_team_login_still_works_and_telegram_is_unavailable(

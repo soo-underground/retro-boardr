@@ -7,7 +7,7 @@ import pytest
 from sqlalchemy import insert, select, update
 from sqlalchemy.exc import SQLAlchemyError
 
-from backend import notifications, storage
+from backend import bot_api, notifications, storage
 
 BOT = "example_bot"
 
@@ -17,7 +17,7 @@ def offline(monkeypatch):
     def offline_only(*args, **kwargs):
         pytest.fail("Unexpected network request")
 
-    monkeypatch.setattr(notifications, "HTTPSConnection", offline_only)
+    monkeypatch.setattr(bot_api, "HTTPSConnection", offline_only)
 
 
 @pytest.fixture
@@ -250,14 +250,14 @@ def test_send_uses_fixed_https_origin_and_team_link_without_secrets(
     monkeypatch, status, expected
 ):
     connection = Mock()
-    monkeypatch.setattr(notifications, "HTTPSConnection", connection)
+    monkeypatch.setattr(bot_api, "HTTPSConnection", connection)
     http = connection.return_value
     response = http.getresponse.return_value
     response.status = status
     response.read.return_value = b'{"parameters": {"retry_after": 17}}'
     message = notifications.Message(123, 27, "Итоги готовы")
     if status in (307, 403):
-        with pytest.raises(notifications._Rejected) as rejected:
+        with pytest.raises(bot_api.Rejected) as rejected:
             notifications._send("fake", BOT, message)
         assert rejected.value.status == status
     else:
@@ -299,7 +299,7 @@ def test_pending_digest_and_reminder_are_one_notification(board, team, drain):
 def test_permanent_rejections_do_not_retry(board, team, drain, monkeypatch, status):
     owner, guest = team
     board.add_card(owner, "Тема")
-    send = Mock(side_effect=notifications._Rejected(status))
+    send = Mock(side_effect=bot_api.Rejected(status))
     monkeypatch.setattr(notifications, "_send", send)
     drain(30)
     drain(600)
@@ -326,7 +326,7 @@ def test_late_rejection_does_not_affect_renewed_consent(
                 .values(telegram_id=new_id, enabled=True)
             )
         board.add_card(owner, "После переподключения")
-        raise notifications._Rejected(403)
+        raise bot_api.Rejected(403)
 
     with monkeypatch.context() as patch:
         patch.setattr(notifications, "_send", reject)
