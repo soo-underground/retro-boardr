@@ -1,12 +1,23 @@
 import { test, expect, firefox, type Page } from '@playwright/test'
 import { playDemo } from './demo'
 
+const slogan = 'свайпай сейчас, созвон — по необходимости'
+
 async function checkHeader(page: Page) {
   const header = page.getByRole('banner')
   await expect(header.getByText('retro-boardr', { exact: true })).toBeVisible()
-  await expect(header.getByText('ретро с тиндер-механикой', { exact: true })).toBeVisible()
+  await expect(header.getByText(slogan, { exact: true })).toBeVisible()
   await expect(header.getByRole('button', { name: /Включить .* тему/ })).toBeInViewport()
   expect(await header.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+}
+
+async function checkLanding(page: Page) {
+  await expect(page).toHaveTitle('retro-boardr — ' + slogan)
+  await checkHeader(page)
+  const intro = page.locator('.intro')
+  await expect(intro.getByText('Почти как Tinder', { exact: true })).toBeVisible()
+  await expect(intro.getByText('Только здесь вы узнаёте, что вас с коллегами бесит одно и то же.')).toBeVisible()
+  await expect(intro.getByRole('button', { name: 'Попробовать одному' })).toBeVisible()
 }
 
 async function enter(page: Page, name: string) {
@@ -293,8 +304,7 @@ test('двое участников голосуют и видят одну до
     const errors: string[] = []
     for (const page of [a, b]) page.on('pageerror', (e) => errors.push(e.message))
     await a.goto('/')
-    await expect(a).toHaveTitle('retro-boardr — ретро с тиндер-механикой')
-    await checkHeader(a)
+    await checkLanding(a)
     await expect(a.getByRole('heading', { name: 'Ретро команды' })).toBeVisible()
     await preview(a, 'login')
     await a.getByRole('button', { name: 'Как это работает' }).click()
@@ -316,7 +326,7 @@ test('двое участников голосуют и видят одну до
     await expect(b.getByRole('heading', { name: 'Вас пригласили на ретро' })).toBeVisible()
     await expect(b.getByLabel('Код команды')).toHaveCount(0)
     await expect(b.locator('.invite-team')).toContainText('Восход')
-    await expect(b.getByRole('button', { name: 'Попробовать одному' })).toBeVisible()
+    await checkLanding(b)
     await expect(b.getByText(first)).toHaveCount(0)
     await preview(b, 'invite-mobile')
     await enter(b, 'Облако')
@@ -334,8 +344,11 @@ test('двое участников голосуют и видят одну до
     await preview(a, 'vote')
     await a.getByRole('button', { name: 'Включить тёмную тему' }).click()
     await preview(b, 'mobile-dark')
-    await b.setViewportSize({ width: 320, height: 680 })
-    await checkHeader(b)
+    for (const width of [851, 571, 320]) {
+      await b.setViewportSize({ width, height: 680 })
+      await checkHeader(b)
+      await expect(b.getByRole('button', { name: 'Выйти', exact: true })).toBeInViewport({ ratio: 1 })
+    }
     await preview(b, 'narrow-dark')
     await b.setViewportSize({ width: 393, height: 850 })
     await b.getByRole('button', { name: 'Включить светлую тему' }).click()

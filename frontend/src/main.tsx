@@ -384,7 +384,7 @@ function Header({ children }: { children?: ReactNode }) {
         <div className="wordmark">
           <img src={mark} alt="" />
           <span>retro-boardr</span>
-          <small>ретро с тиндер-механикой</small>
+          <small>свайпай сейчас, созвон — по необходимости</small>
         </div>
         <div className="menu">
           <ThemeToggle />

@@ -2,7 +2,7 @@
   <img src="frontend/mark.png" width="56" alt=""><br>
   retro-boardr
 </h1>
-<p align="center"><strong>ретро с тиндер-механикой</strong></p>
+<p align="center"><strong>свайпай сейчас, созвон — по необходимости</strong></p>
 <p align="center">
   <a href="https://retro-boardr.up.railway.app/"><kbd>&nbsp; ▶ &nbsp; Попробовать демо &nbsp;</kbd></a>
   &nbsp; · &nbsp; <a href="https://t.me/retro_bordr_bot?startapp=demo">Демо в Telegram</a>

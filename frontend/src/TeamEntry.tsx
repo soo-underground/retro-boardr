@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useState } from 'react'
 import {
   ArrowRight,
   CirclePlay,
+  Flame,
   Heart,
   KeyRound,
   ListChecks,
@@ -75,12 +76,20 @@ function Intro({ onTry, busy, invited }: { onTry: () => void; busy: boolean; inv
           </div>
         </li>
       </ul>
-      <div className="try-demo">
-        <button type="button" className={invited ? 'secondary' : 'primary'} onClick={onTry} disabled={busy}>
-          <CirclePlay size={21} /> Попробовать одному
-        </button>
-        <small>{invited ? '6 примеров · без вступления в команду' : '6 карточек · без регистрации'}</small>
-      </div>
+      <section className="try-demo" aria-labelledby="demo-title">
+        <div>
+          <h2 id="demo-title">
+            <Flame size={21} aria-hidden="true" /> Почти как Tinder
+          </h2>
+          <p>Только здесь вы узнаёте, что вас с&nbsp;коллегами бесит одно и то же.</p>
+        </div>
+        <div className="demo-action">
+          <button type="button" className={invited ? 'secondary' : 'primary'} onClick={onTry} disabled={busy}>
+            <CirclePlay size={21} /> Попробовать одному
+          </button>
+          <small>{invited ? '6 примеров · без вступления в команду' : '6 карточек · без регистрации'}</small>
+        </div>
+      </section>
     </section>
   )
 }
