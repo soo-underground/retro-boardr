@@ -31,8 +31,9 @@ async function openLogin(page: Page, baseURL: string, action: 'restore' | 'join'
     if (url.origin === oauth && path === '/auth') {
       expect(request.method()).toBe('GET')
       expect(request.url() + JSON.stringify(request.headers())).not.toContain(code)
-      expect(Object.fromEntries(url.searchParams)).toMatchObject({
-        response_type: 'post_message', client_id: '1234', redirect_uri: origin + '/',
+      expect(request.url()).not.toContain('source-check')
+      expect(Object.fromEntries(url.searchParams)).toEqual({
+        response_type: 'post_message', client_id: '1234', origin, redirect_uri: origin + '/',
         scope: 'openid profile', lang: 'ru', nonce,
       })
       return route.fulfill({ contentType: 'text/html; charset=utf-8', body: `
@@ -77,7 +78,7 @@ async function openLogin(page: Page, baseURL: string, action: 'restore' | 'join'
     }
     return route.fulfill({ json: state })
   })
-  await page.goto(action === 'join' ? '/#invite=' + code : '/')
+  await page.goto(action === 'join' ? '/?from=source-check#invite=' + code : '/')
   await expect(page.getByRole('link', { name: 'Открыть в Telegram' })).toBeVisible()
   const opened = page.waitForEvent('popup')
   await login(page).click()

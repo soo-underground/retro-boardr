@@ -49,6 +49,8 @@ export async function loginWithTelegram(signal: AbortSignal): Promise<WebProfile
     const params = new URLSearchParams({
       response_type: 'post_message',
       client_id: clientId,
+      // Telegram needs the opener origin separately from the redirect URL.
+      origin: location.origin,
       redirect_uri: location.origin + '/',
       scope: 'openid profile',
       lang: 'ru',
