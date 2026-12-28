@@ -1173,6 +1173,8 @@ textarea {
 .swipe p {
   max-height: 290px;
   overflow-y: auto;
+  /* The scrollable text needs its own touch rule so horizontal swipes reach the card. */
+  touch-action: pan-y;
 }
 .stamp {
   position: absolute;

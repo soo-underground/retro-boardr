@@ -221,6 +221,41 @@ test('клик голосует только на краю карточки, а 
 test.describe('голосование на телефоне', () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } })
 
+  test('свайп по тексту голосует, а вертикальный жест прокручивает карточку', async ({
+    page, browserName,
+  }) => {
+    test.skip(browserName !== 'chromium', 'Для жеста через CDP нужен Chromium')
+    await page.goto('/')
+    await page.getByRole('button', { name: 'Попробовать одному' }).tap()
+    const text = page.locator('.swipe p')
+    // Let the browser decide when to scroll or cancel a gesture, as on a touchscreen.
+    const session = await page.context().newCDPSession(page)
+    async function swipe(dx: number, dy: number) {
+      await text.scrollIntoViewIfNeeded()
+      const box = await text.boundingBox()
+      if (!box) throw Error('Нет текста карточки')
+      const x = box.x + box.width / 2
+      const y = box.y + box.height / 2
+      await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] })
+      for (let i = 1; i <= 6; i++) {
+        await session.send('Input.dispatchTouchEvent', {
+          type: 'touchMove',
+          touchPoints: [{ x: x + dx * i / 6, y: y + dy * i / 6 }],
+        })
+      }
+      await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    }
+
+    await swipe(110, 5)
+    await expect(page.locator('.deck')).toContainText('2 из 6')
+    await swipe(-110, 5)
+    await expect(page.locator('.deck')).toContainText('3 из 6')
+    await text.evaluate(el => { el.textContent = 'Длинная карточка. '.repeat(24) })
+    await swipe(5, -110)
+    await expect.poll(() => text.evaluate(el => el.scrollTop)).toBeGreaterThan(0)
+    await expect(page.locator('.deck')).toContainText('3 из 6')
+  })
+
   test('касание левого и правого края работает по всей высоте карточки', async ({ page }) => {
     await page.goto('/')
     await page.getByRole('button', { name: 'Попробовать одному' }).tap()
