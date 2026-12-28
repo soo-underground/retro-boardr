@@ -79,6 +79,26 @@ export function BrowserTransfer({
   )
 }
 
+export function TelegramTeams({ teams, busy, restore }: {
+  teams: TelegramProfiles['profiles']
+  busy: boolean
+  restore: (id: number) => void
+}) {
+  return (
+    <div className="telegram-teams">
+      {teams.map(({ teamId, teamName, name, round, remaining }) => (
+        <button type="button" className="secondary" key={teamId} disabled={busy} onClick={() => restore(teamId)}>
+          <span>
+            {teamName}
+            <small>{name} · Раунд {round} · {remaining ? 'Осталось оценить ' + remaining : 'Всё оценено'}</small>
+          </span>
+          <ArrowRight size={18} />
+        </button>
+      ))}
+    </div>
+  )
+}
+
 export function TelegramEntry({
   state, send, busy, dismiss,
 }: Controls & { state: Snapshot; dismiss?: () => void }) {
@@ -111,24 +131,7 @@ export function TelegramEntry({
           {teams?.length ? 'Мои команды' : 'Telegram'}{mini?.name && ' · ' + mini.name}
         </strong>
       )}
-      {!!teams?.length && (
-        <div className="telegram-teams">
-          {teams.map(({ teamId, teamName, name, round, remaining }) => (
-            <button
-              className="secondary"
-              key={teamId}
-              disabled={busy}
-              onClick={() => restore(teamId)}
-            >
-              <span>
-                {teamName}
-                <small>{name} · Раунд {round} · {remaining ? 'Осталось оценить ' + remaining : 'Всё оценено'}</small>
-              </span>
-              <ArrowRight size={18} />
-            </button>
-          ))}
-        </div>
-      )}
+      {!!teams?.length && <TelegramTeams teams={teams} busy={busy} restore={restore} />}
       {inTeam && !!teams?.length && <small>При переходе на другую доску черновик пропадёт.</small>}
       {(inTeam || dismiss) && <BrowserTransfer send={send} busy={busy} dismiss={dismiss} compact={inTeam} />}
       {error && <small className="telegram-error" role="alert">{error}</small>}

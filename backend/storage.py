@@ -467,7 +467,10 @@ def _state(db: Connection, viewer: Viewer) -> State:
             )
         )
         state.telegram = TelegramStatus(
-            bot=bot, linked=enabled is not None, enabled=bool(enabled)
+            bot=bot,
+            linked=enabled is not None,
+            enabled=bool(enabled),
+            webLogin=db.info["web_login"],
         )
     return state
 
@@ -603,14 +606,12 @@ def _enter_team(
 
     if not device:
         raise InvalidAction
-    if telegram_id is not None:
-        telegram_source = True
-        if not creating:
-            # A signed identity takes precedence over the requested nickname
-            # and can return even to a full team. Keep the original device.
-            linked = telegram.linked_viewer(db, team_id, telegram_id)
-            if linked is not None:
-                return telegram.login(db, linked, old_token)
+    if telegram_id is not None and not creating:
+        # A signed identity takes precedence over the requested nickname
+        # and can return even to a full team. Keep the original device.
+        linked = telegram.linked_viewer(db, team_id, telegram_id)
+        if linked is not None:
+            return telegram.login(db, linked, old_token)
     key = normalize("NFC", name.strip()).casefold()
     member = db.execute(
         select(users.c.id, users.c.device_digest).where(
@@ -695,9 +696,11 @@ class SQLiteBoard:
         limits: Limits | None = None,
         *,
         telegram_bot: str | None = None,
+        web_login: bool = False,
     ):
         self.limits = limits or Limits.from_env()
         self.telegram_bot = telegram_bot
+        self.web_login = web_login
         # One connection also makes ':memory:' databases usable across worker threads.
         self.engine = create_engine(
             URL.create("sqlite", database=str(path)),
@@ -716,6 +719,7 @@ class SQLiteBoard:
         def foreign_keys(connection, record):
             connection.execute("PRAGMA foreign_keys=ON")
             record.info["telegram_bot"] = telegram_bot
+            record.info["web_login"] = web_login
 
     def initialize(self):
         path = self.engine.url.database
@@ -763,7 +767,7 @@ class SQLiteBoard:
 
     def guest(self) -> State:
         return State(
-            telegram=TelegramStatus(bot=self.telegram_bot)
+            telegram=TelegramStatus(bot=self.telegram_bot, webLogin=self.web_login)
             if self.telegram_bot
             else None
         )

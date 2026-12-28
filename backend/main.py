@@ -4,7 +4,7 @@ import asyncio
 import math
 import os
 import re
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from secrets import compare_digest, token_urlsafe
 from time import time
@@ -24,13 +24,14 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import HTTPConnection
 from starlette.websockets import WebSocketDisconnect
 
-from . import bot, notifications, storage, telegram
+from . import bot, notifications, storage, telegram, web_login
 from .config import Limits
 from .domain import Category, Choice, State
 
 DATABASE = Path(__file__).resolve().parents[1] / "data" / "retro.db"
 COOKIE = "retro_session"
 DEVICE = "retro_device"
+WEB_BROWSER = "__Host-retro_web_login"
 DEVICE_TTL = 365 * 24 * 60 * 60
 LOCAL_HOSTS = {
     f"{host}:{port}" for host in ("127.0.0.1", "localhost") for port in (5173, 8000)
@@ -44,6 +45,7 @@ class Command(BaseModel):
 class Profile(Command):
     name: str = Field(min_length=1, max_length=32, pattern=r"^[^\p{Cc}]+$")
     initData: SecretStr | None = Field(default=None, max_length=8192)
+    webTicket: SecretStr | None = Field(default=None, max_length=128)
 
 
 class CreateTeam(Profile):
@@ -93,6 +95,15 @@ class Launch(Command):
 
 
 class Restore(Launch):
+    teamId: int = Field(strict=True, ge=1, lt=2**63)
+
+
+class WebVerify(Command):
+    idToken: SecretStr = Field(max_length=8192)
+
+
+class WebRestore(Command):
+    ticket: SecretStr = Field(max_length=128)
     teamId: int = Field(strict=True, ge=1, lt=2**63)
 
 
@@ -197,6 +208,14 @@ def _member_key(request: Request) -> str:
 
 
 ERRORS = {
+    web_login.InvalidLogin: (
+        401,
+        "Не удалось подтвердить вход. Войдите через Telegram ещё раз.",
+    ),
+    web_login.LoginUnavailable: (
+        503,
+        "Сейчас нет связи с Telegram. Попробуйте войти позже.",
+    ),
     telegram.InvalidLaunch: (
         401,
         "Не удалось подтвердить профиль. Откройте приложение заново в Telegram.",
@@ -254,19 +273,25 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             raise ValueError("Invalid RETRO_TELEGRAM_BOT_USERNAME format")
         if polling not in ("0", "1"):
             raise ValueError("RETRO_TELEGRAM_POLLING must be 0 or 1")
+    public = _origin("RETRO_PUBLIC_URL")
+    secure = public.startswith("https://")
+    web = (
+        web_login.WebLogin(bot_token.partition(":")[0])
+        if bot_token and secure
+        else None
+    )
     store = storage.SQLiteBoard(
         db_path or os.getenv("RETRO_DB_PATH") or DATABASE,
         limits,
         telegram_bot=bot_username if bot_token else None,
+        web_login=web is not None,
     )
     profiles = telegram.Profiles(store)
     # All vote URLs share a counter, regardless of the card ID.
     limiter = Limiter(
         key_func=get_remote_address, key_style="endpoint", storage_uri="memory://"
     )
-    public = _origin("RETRO_PUBLIC_URL")
     legacy = _origin("RETRO_LEGACY_URL")
-    secure = public.startswith("https://")
     if legacy and not (secure and legacy.startswith("https://")):
         raise ValueError("RETRO_LEGACY_URL requires two HTTPS origins")
     origins = {urlsplit(url).netloc: url for url in (public, legacy) if url}
@@ -322,6 +347,11 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             return _error(403, "Недопустимый адрес приложения.")
         if request.url.path.startswith("/api/telegram/") and not bot_token:
             return _error(404, "Подключение Telegram пока недоступно.")
+        if request.url.path.startswith("/api/telegram/web/"):
+            if not web or origin != public:
+                return _error(404, "Вход через Telegram недоступен на этом адресе.")
+            if _telegram_web(request):
+                return _error(403, "Откройте сайт в браузере.")
         mutation = request.method not in {"GET", "HEAD"}
         teams = set()
         if mutation and (
@@ -335,6 +365,8 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             "/api/page-event",
             "/api/invitation",
             "/api/telegram/profiles",
+            "/api/telegram/web/begin",
+            "/api/telegram/web/verify",
         }
         if board_write:
             current = await run_in_threadpool(store.session_viewer, _session(request))
@@ -447,8 +479,16 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         set_cookie(request, response, DEVICE, value, DEVICE_TTL)
         return value
 
+    def clear_web_login(request: Request, response: Response):
+        if web and not _telegram_web(request) and WEB_BROWSER in request.cookies:
+            web.discard(request.cookies[WEB_BROWSER])
+            response.delete_cookie(
+                WEB_BROWSER, secure=True, httponly=True, samesite="strict"
+            )
+
     def enter(request: Request, response: Response, result: tuple[State, str]) -> State:
         state, new_token = result
+        clear_web_login(request, response)
         request.state.joined_team = state.team.id
         set_cookie(request, response, COOKIE, new_token, storage.SESSION_TTL)
         return state
@@ -482,6 +522,50 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         return store.state(token, device(request, response) if token else "")
 
     tg_rate = f"{limits.telegram_per_minute}/minute"
+
+    def set_browser(response: Response, browser: str):
+        response.set_cookie(
+            WEB_BROWSER,
+            browser,
+            max_age=web_login.TTL,
+            secure=True,
+            httponly=True,
+            samesite="strict",
+        )
+
+    @app.post("/api/telegram/web/begin")
+    @limiter.limit(tg_rate)
+    def begin_web_login(request: Request, response: Response, payload: Command):
+        web.discard(request.cookies.get(WEB_BROWSER, ""))
+        browser = token_urlsafe(32)
+        set_browser(response, browser)
+        return {"clientId": web.client_id, "nonce": web.begin(browser)}
+
+    @app.post("/api/telegram/web/verify")
+    @limiter.limit(tg_rate)
+    def verify_web_login(request: Request, response: Response, payload: WebVerify):
+        browser = request.cookies.get(WEB_BROWSER, "")
+        uid, name, ticket = web.verify(browser, payload.idToken.get_secret_value())
+        set_browser(response, browser)
+        return {
+            **profiles.list_for(telegram.Identity(uid, None)),
+            "name": name,
+            "ticket": ticket,
+            "expiresIn": web_login.TTL,
+        }
+
+    @app.post("/api/telegram/web/restore")
+    @limiter.limit(tg_rate)
+    def restore_web_login(
+        request: Request, response: Response, token: Token, payload: WebRestore
+    ) -> State:
+        with web.claim(
+            request.cookies.get(WEB_BROWSER, ""), payload.ticket.get_secret_value()
+        ) as uid:
+            result = profiles.restore(
+                token, telegram.Identity(uid, None), payload.teamId
+            )
+        return enter(request, response, result)
 
     @app.post("/api/telegram/profiles")
     @limiter.limit(tg_rate)
@@ -541,14 +625,30 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     def remind(request: Request, token: Token, payload: NextRound):
         return {"queued": profiles.remind(token, payload.round)}
 
-    def verified_id(payload: Profile) -> int | None:
-        # Only omission opts into browser login. Never silently downgrade an
-        # invalid launch, including an explicit null or an unconfigured bot.
-        if "initData" not in payload.model_fields_set:
-            return None
-        if payload.initData is None:
-            raise telegram.InvalidLaunch
-        return telegram.verify(payload.initData.get_secret_value(), bot_token).id
+    @contextmanager
+    def verified_id(request: Request, payload: Profile):
+        # A failed login must never silently become a nickname-only signup.
+        fields = payload.model_fields_set
+        if "webTicket" in fields:
+            if (
+                "initData" in fields
+                or payload.webTicket is None
+                or not web
+                or request.headers.get("origin") != public
+                or _telegram_web(request)
+            ):
+                raise web_login.InvalidLogin
+            with web.claim(
+                request.cookies.get(WEB_BROWSER, ""),
+                payload.webTicket.get_secret_value(),
+            ) as uid:
+                yield uid
+        elif "initData" in fields:
+            if payload.initData is None:
+                raise telegram.InvalidLaunch
+            yield telegram.verify(payload.initData.get_secret_value(), bot_token).id
+        else:
+            yield None
 
     @app.post("/api/invitation")
     @limiter.limit(f"{limits.joins_per_minute}/minute")
@@ -560,15 +660,15 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     def create_team(
         payload: CreateTeam, request: Request, response: Response, token: Token
     ) -> State:
-        telegram_id = verified_id(payload)
-        result = store.create_team(
-            token,
-            device(request, response),
-            payload.teamName,
-            payload.name,
-            telegram=_telegram_source(request),
-            telegram_id=telegram_id,
-        )
+        with verified_id(request, payload) as telegram_id:
+            result = store.create_team(
+                token,
+                device(request, response),
+                payload.teamName,
+                payload.name,
+                telegram=bool(payload.initData) or _telegram_source(request),
+                telegram_id=telegram_id,
+            )
         return enter(request, response, result)
 
     @app.post("/api/join")
@@ -576,15 +676,15 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     def join(
         payload: JoinTeam, request: Request, response: Response, token: Token
     ) -> State:
-        telegram_id = verified_id(payload)
-        result = store.join_team(
-            token,
-            device(request, response),
-            payload.code,
-            payload.name,
-            telegram=_telegram_source(request),
-            telegram_id=telegram_id,
-        )
+        with verified_id(request, payload) as telegram_id:
+            result = store.join_team(
+                token,
+                device(request, response),
+                payload.code,
+                payload.name,
+                telegram=bool(payload.initData) or _telegram_source(request),
+                telegram_id=telegram_id,
+            )
         return enter(request, response, result)
 
     @app.post("/api/logout")
@@ -592,6 +692,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         payload: Command, request: Request, response: Response, token: Token
     ) -> State:
         state = store.logout(token)
+        clear_web_login(request, response)
         set_cookie(request, response, COOKIE, "", 0)
         return state
 

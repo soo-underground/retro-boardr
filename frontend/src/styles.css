@@ -331,8 +331,10 @@ dialog {
   margin: 12px 0 -6px;
   text-wrap: pretty;
 }
-.telegram-option a {
+.telegram-option a,
+.web-signin {
   display: flex;
+  width: 100%;
   justify-content: center;
   align-items: center;
   gap: 9px;
@@ -346,7 +348,8 @@ dialog {
   font-weight: 650;
   letter-spacing: -0.015em;
 }
-.telegram-option a:hover {
+.telegram-option a:hover,
+.web-signin:hover:not(:disabled) {
   background: light-dark(#d5eeff, #204b69);
 }
 .telegram-option a:focus-visible {
@@ -372,6 +375,40 @@ dialog {
   flex: 1;
   height: 1px;
   background: var(--line);
+}
+.web-login a.mini-link {
+  min-height: 34px;
+  gap: 4px;
+  margin: 3px auto 0;
+  padding: 4px;
+  background: transparent;
+  font-size: 14px;
+}
+.web-login .mini-link:hover {
+  text-decoration: underline;
+}
+.web-login span {
+  margin-top: 4px;
+}
+.web-login button.subtle {
+  min-height: 42px;
+  margin-bottom: 10px;
+}
+.web-login small.telegram-error {
+  color: var(--red);
+}
+.web-account {
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+.web-account summary {
+  cursor: pointer;
+  color: var(--violet);
+  font-size: 14px;
+  padding: 8px;
+}
+.web-account .telegram-heading + small {
+  margin-top: 8px;
 }
 .transfer summary {
   cursor: pointer;

@@ -12,8 +12,9 @@ import {
 } from 'lucide-react'
 import { SoloDemo } from './SoloDemo'
 import { invitation, recordPageEvent, type Snapshot } from './api'
-import { mini, telegramInvitation } from './telegram'
+import { embedded, mini, telegramInvitation } from './telegram'
 import { BrowserTransfer, TelegramEntry } from './TelegramProfile'
+import { useWebLogin, WebLoginOption } from './WebLoginOption'
 import { errorMessage, type Controls } from './useBoard'
 import crew from './crew.svg'
 
@@ -116,11 +117,14 @@ export function TeamEntry({ send, busy, invite, dismiss, clearError, state, focu
   }, [invite, sameTeam, attempt])
   const [screen, setScreen] = useState<'home' | 'demo' | 'newTeam'>(focusTeam ? 'newTeam' : 'home')
   const [create, setCreate] = useState(!invite)
-  const [name, setName] = useState(mini?.name ?? '')
+  const web = useWebLogin()
+  const [typedName, setName] = useState<string>()
+  const name = typedName ?? web.account?.name ?? mini?.name ?? ''
   const [teamName, setTeamName] = useState('')
   const [code, setCode] = useState('')
   const [profiles, setProfiles] = useState(false)
-  const canEnter = name.trim() && (create ? teamName.trim() : invite ? invitedTeam : code.trim())
+  const canEnter = !web.pending && !web.expired && name.trim()
+    && (create ? teamName.trim() : invite ? invitedTeam : code.trim())
   const tabs = ['Создать команду', 'Войти в команду']
   useLayoutEffect(() => {
     if (screen === 'home') window.scrollTo(0, 0)
@@ -128,10 +132,11 @@ export function TeamEntry({ send, busy, invite, dismiss, clearError, state, focu
 
   async function enterTeam() {
     if (!canEnter) return
+    const profile = { name: name.trim(), webTicket: web.account?.ticket }
     const entered = await send(
       create
-        ? { kind: 'teams', teamName: teamName.trim(), name: name.trim() }
-        : { kind: 'join', code: invite || code.trim(), name: name.trim() },
+        ? { kind: 'teams', teamName: teamName.trim(), ...profile }
+        : { kind: 'join', code: invite || code.trim(), ...profile },
     )
     if (entered && invite) dismiss()
   }
@@ -152,7 +157,12 @@ export function TeamEntry({ send, busy, invite, dismiss, clearError, state, focu
   const telegramUrl = !mini && (!invite || invitedTeam || sameTeam)
     ? telegramInvitation(invite || (create ? '' : code), state.telegram?.bot)
     : undefined
-  const telegramOption = telegramUrl && (
+  const telegramOption = telegramUrl && state.telegram?.webLogin && !embedded && !sameTeam ? (
+    <WebLoginOption
+      login={web} send={send} busy={busy} dismiss={dismiss} clearError={clearError}
+      code={invite || (create ? '' : code)} invited={!!invite} miniUrl={telegramUrl}
+    />
+  ) : telegramUrl && (
     <div className="telegram-option">
       <a href={telegramUrl} rel="noreferrer" aria-describedby="telegram-benefits">
         <Send size={19} aria-hidden="true" /> Открыть в Telegram
@@ -206,7 +216,7 @@ export function TeamEntry({ send, busy, invite, dismiss, clearError, state, focu
           </>
         ) : (
           <>
-            {!showTelegram && <h2>Ретро команды</h2>}
+            {!showTelegram && !web.account && <h2>Ретро команды</h2>}
             {telegramOption}
             <div className="entry-tabs" role="tablist" aria-label="Доступ к доске">
               {tabs.map((label, index) => (
@@ -297,9 +307,11 @@ export function TeamEntry({ send, busy, invite, dismiss, clearError, state, focu
                 onChange={(e) => setName(e.target.value)}
               />
             </div>
-            {showTelegram && (
+            {(showTelegram || web.account) && (
               <small className="telegram-hint">
-                Мы привяжем ваш Telegram к команде. Уведомления включаются отдельно.
+                {web.account && !create
+                  ? 'Если вы уже в команде, откроется ваш прежний профиль.'
+                  : 'Мы привяжем ваш Telegram к команде. Уведомления включаются отдельно.'}
               </small>
             )}
             <button type="submit" className="primary" disabled={busy || !canEnter}>
@@ -320,7 +332,7 @@ export function TeamEntry({ send, busy, invite, dismiss, clearError, state, focu
             {currentTeam ? 'Остаться на своей доске' : 'Ввести другой код или создать команду'}
           </button>
         )}
-        {!invite && !showTelegram && (
+        {!invite && !showTelegram && !web.account && (
           <small>
             {create
               ? 'После создания вы получите код и ссылку для коллег.'
@@ -341,7 +353,7 @@ export function TeamEntry({ send, busy, invite, dismiss, clearError, state, focu
   return (
     <main className={'welcome landing' + (invite ? ' invited' : '')}>
       <Intro
-        busy={busy}
+        busy={busy || web.pending}
         invited={!!invite}
         onTry={() => {
           clearError()

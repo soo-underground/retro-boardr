@@ -42,6 +42,7 @@ class TelegramStatus(BaseModel):
     bot: str
     linked: bool = False
     enabled: bool = False
+    webLogin: bool = Field(default=False, exclude_if=lambda enabled: not enabled)
 
 
 class State(BaseModel):

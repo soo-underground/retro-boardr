@@ -78,6 +78,14 @@ export function browserInvitation(code: string) {
   return invitationOrigin + '/#invite=' + encodeURIComponent(code)
 }
 
+export function webLoginRedirect(code: string) {
+  if (location.origin === invitationOrigin) return
+  const normalized = code.replace(/[-\s]/g, '').toUpperCase()
+  const params = new URLSearchParams({ login: 'telegram' })
+  if (teamCode.test(normalized)) params.set('invite', normalized)
+  return invitationOrigin + '/#' + params
+}
+
 export function telegramInvitation(code: string, bot?: string) {
   if (!bot && invitationOrigin === publicOrigin) bot = 'retro_bordr_bot'
   if (!bot || !/^[a-zA-Z0-9_]+$/.test(bot)) return

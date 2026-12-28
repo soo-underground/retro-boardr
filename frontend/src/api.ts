@@ -74,7 +74,7 @@ export interface Team {
 export interface Snapshot {
   team: Team | null
   me: User | null
-  telegram: { bot: string; linked: boolean; enabled: boolean } | null
+  telegram: { bot: string; linked: boolean; enabled: boolean; webLogin?: boolean } | null
   members: Member[]
   cards: Card[]
   initialDeckDone: boolean
@@ -85,8 +85,8 @@ export interface Snapshot {
 
 export type TeamState = Snapshot & { team: Team; me: User }
 export type Action =
-  | { kind: 'teams'; teamName: string; name: string }
-  | { kind: 'join'; code: string; name: string }
+  | { kind: 'teams'; teamName: string; name: string; webTicket?: string }
+  | { kind: 'join'; code: string; name: string; webTicket?: string }
   | { kind: 'logout' }
   | { kind: 'remove'; id: number }
   | { kind: 'discussion' }
@@ -95,6 +95,7 @@ export type Action =
   | { kind: 'edit'; id: number; text: string; originalText: string }
   | { kind: 'vote'; id: number; vote: Choice }
   | { kind: 'telegram/restore'; teamId: number }
+  | { kind: 'telegram/web/restore'; teamId: number; ticket: string }
   | { kind: 'telegram/link' }
   | { kind: 'telegram/redeem'; code: string }
   | { kind: 'telegram/unlink' }
@@ -129,6 +130,20 @@ export interface TelegramProfiles {
   avatar: string | null
 }
 
+export interface WebProfile extends TelegramProfiles {
+  name: string
+  ticket: string
+  expiresIn: number
+}
+
+export function beginWebLogin(signal: AbortSignal) {
+  return json<{ clientId: string; nonce: string }>('telegram/web/begin', 'POST', {}, undefined, signal)
+}
+
+export function verifyWebLogin(idToken: string, signal: AbortSignal) {
+  return json<WebProfile>('telegram/web/verify', 'POST', { idToken }, undefined, signal)
+}
+
 export function invitation(code: string) {
   return json<{ teamName: string }>('invitation', 'POST', { code })
 }
@@ -155,6 +170,7 @@ async function json<T>(
   method: 'GET' | 'PUT' | 'POST' | 'PATCH',
   payload?: object,
   state?: Snapshot,
+  signal?: AbortSignal,
 ): Promise<T> {
   const headers = new Headers({ 'Content-Type': 'application/json' })
   if (embedded) headers.set('X-Retro-Embed', 'telegram')
@@ -166,6 +182,7 @@ async function json<T>(
       headers.set('X-Round', String(state.team.round))
     }
   }
+  const timeout = AbortSignal.timeout(8000)
   const response = await fetch('/api/' + path, {
     method,
     headers,
@@ -173,7 +190,7 @@ async function json<T>(
     redirect: 'error',
     body: JSON.stringify(payload),
     cache: 'no-store',
-    signal: AbortSignal.timeout(8000),
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   })
   if (!response.ok) {
     const body = await response.json().catch(() => null)
