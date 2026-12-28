@@ -1129,6 +1129,20 @@ textarea {
 .swipe:active {
   cursor: grabbing;
 }
+.swipe[data-edge] {
+  cursor: pointer;
+}
+.swipe[data-edge]::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(to right, color-mix(in srgb, var(--red) 24%, transparent), transparent 20%);
+}
+.swipe[data-edge='like']::after {
+  background: linear-gradient(to left, color-mix(in srgb, var(--green) 24%, transparent), transparent 20%);
+}
 .swipe.drag {
   transition: none;
 }

@@ -178,6 +178,70 @@ test('демо отправляет только счётчики без имё�
   expect(writes).toEqual([])
 })
 
+const evenDemoTopics = [/Работу с Волтом/, /На ревью закидывают/, /Давайте разбивать/]
+
+test('клик голосует только на краю карточки, а свайп — по направлению движения', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Попробовать одному' }).click()
+  const deck = page.locator('.deck')
+  const card = deck.locator('.swipe')
+  const box = await card.boundingBox()
+  if (!box) throw Error('Нет карточки для голосования')
+  const drag = async (from: number, dx: number, dy: number) => {
+    const x = box.x + box.width * from
+    const y = box.y + box.height / 2
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x + dx, y + dy, { steps: 5 })
+    await page.mouse.up()
+  }
+
+  for (const x of [0.21, 0.5, 0.79]) {
+    await card.click({ position: { x: box.width * x, y: box.height / 2 } })
+  }
+  await card.hover({ position: { x: 8, y: box.height / 2 } })
+  await expect(card).toHaveAttribute('data-edge', 'dislike')
+  await card.hover({ position: { x: box.width - 8, y: box.height / 2 } })
+  await expect(card).toHaveAttribute('data-edge', 'like')
+  await drag(0.1, 24, 0)
+  await drag(0.9, 0, 80)
+  await expect(deck).toContainText('1 из 6')
+
+  await drag(0.9, -120, 0)
+  await expect(deck).toContainText('2 из 6')
+  await drag(0.1, 120, 0)
+  for (const [index, x] of [0.19, 0.81, 0.19, 0.81].entries()) {
+    await expect(deck).toContainText(`${index + 3} из 6`)
+    await card.click({ position: { x: box.width * x, y: index < 2 ? 10 : box.height - 10 } })
+  }
+  await expect(page.locator('.results .topic p')).toHaveText(evenDemoTopics)
+})
+
+test.describe('голосование на телефоне', () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } })
+
+  test('касание левого и правого края работает по всей высоте карточки', async ({ page }) => {
+    await page.goto('/')
+    await page.getByRole('button', { name: 'Попробовать одному' }).tap()
+    const card = page.locator('.swipe')
+    await card.tap()
+    await expect(page.getByRole('button', { name: /^Лайк/ })).toBeEnabled()
+    const finished = page.waitForResponse(response =>
+      response.url().endsWith('/api/page-event') &&
+      response.request().postDataJSON().event === 'demo_finished',
+    )
+    for (const [index, y] of [0.05, 0.05, 0.5, 0.5, 0.95, 0.95].entries()) {
+      await expect(page.locator('.deck')).toContainText(`${index + 1} из 6`)
+      const box = await card.boundingBox()
+      if (!box) throw Error('Нет карточки для голосования')
+      await card.tap({ position: { x: box.width * (index % 2 ? 0.9 : 0.1), y: box.height * y } })
+    }
+    await expect(page.locator('.results .topic p')).toHaveText(evenDemoTopics)
+    expect((await finished).status()).toBe(204)
+  })
+})
+
 test('отчёт открывается по отдельному ключу и закрывается при обновлении', async ({ page }) => {
   const key = process.env.RETRO_E2E_KEY!
   const writes: string[] = []

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import { Heart, X, ArrowLeft, ArrowRight } from 'lucide-react'
 import type { Card, Choice } from './api'
 import { categories } from './categories'
@@ -12,9 +12,26 @@ type Props = {
   vote: (choice: Choice) => boolean | Promise<boolean>
 }
 
+function edgeAt(e: PointerEvent<HTMLElement>): Choice | undefined {
+  const { left, width } = e.currentTarget.getBoundingClientRect()
+  const position = (e.clientX - left) / width
+  if (position <= 0.2) return 'dislike'
+  if (position >= 0.8) return 'like'
+}
+
+type Gesture = {
+  id: number
+  x: number
+  y: number
+  edge?: Choice
+}
+
+const tapSlop = 10
+
 export function Deck({ card, remaining, total, busy, vote }: Props) {
   const category = categories[card.category]
-  const start = useRef<number | null>(null)
+  const start = useRef<Gesture | null>(null)
+  const [hover, setHover] = useState<Choice>()
   const [offset, setOffset] = useState(0)
   const [leaving, setLeaving] = useState<Choice>()
   const lock = useRef(false)
@@ -79,6 +96,7 @@ export function Deck({ card, remaining, total, busy, vote }: Props) {
             leaving ? 'gone' : '',
             offset && !leaving ? 'drag' : '',
           ].join(' ')}
+          data-edge={!busy && !leaving ? hover : undefined}
           style={
             leaving
               ? undefined
@@ -86,22 +104,38 @@ export function Deck({ card, remaining, total, busy, vote }: Props) {
           }
           onPointerDown={(e) => {
             if (!busy && !lock.current && e.isPrimary && e.button === 0) {
-              start.current = e.clientX
+              start.current = { id: e.pointerId, x: e.clientX, y: e.clientY, edge: edgeAt(e) }
+              setHover(undefined)
               e.currentTarget.setPointerCapture(e.pointerId)
             }
           }}
           onPointerMove={(e) => {
-            if (start.current !== null && e.isPrimary) setOffset(e.clientX - start.current)
+            const gesture = start.current
+            if (!gesture) {
+              if (e.pointerType === 'mouse') setHover(edgeAt(e))
+              return
+            }
+            if (gesture.id !== e.pointerId) return
+            const dx = e.clientX - gesture.x
+            const dy = e.clientY - gesture.y
+            // A drag that returns to the edge must not become a tap.
+            if (Math.hypot(dx, dy) > tapSlop) gesture.edge = undefined
+            setOffset(Math.abs(dx) > Math.abs(dy) ? dx : 0)
           }}
-          onPointerCancel={() => {
+          onPointerLeave={() => setHover(undefined)}
+          onPointerCancel={(e) => {
+            if (start.current?.id !== e.pointerId) return
             start.current = null
             setOffset(0)
           }}
           onPointerUp={(e) => {
-            if (start.current === null || !e.isPrimary) return
-            const delta = e.clientX - start.current
+            const gesture = start.current
+            if (!gesture || gesture.id !== e.pointerId) return
             start.current = null
-            if (Math.abs(delta) > 64) void pick(delta > 0 ? 'like' : 'dislike')
+            const dx = e.clientX - gesture.x
+            const dy = e.clientY - gesture.y
+            if (Math.abs(dx) > 64 && Math.abs(dx) > Math.abs(dy)) void pick(dx > 0 ? 'like' : 'dislike')
+            else if (gesture.edge && Math.hypot(dx, dy) <= tapSlop) void pick(gesture.edge)
             else setOffset(0)
           }}
         >
@@ -137,7 +171,7 @@ export function Deck({ card, remaining, total, busy, vote }: Props) {
         </button>
       </div>
       <small className="hint">
-        <ArrowLeft size={15} /> Свайп, кнопки или стрелки <ArrowRight size={15} />
+        <ArrowLeft size={15} /> Свайп, нажатие на край или стрелки <ArrowRight size={15} />
       </small>
     </section>
   )
