@@ -140,6 +140,12 @@ telegram_logins = Table(
         "digest", ForeignKey("sessions.digest", ondelete="CASCADE"), primary_key=True
     ),
 )
+widget_receipts = Table(
+    "widget_receipts",
+    metadata,
+    Column("digest", LargeBinary, primary_key=True),
+    Column("expires", Integer, nullable=False),
+)
 cards = Table(
     "cards",
     metadata,
@@ -778,6 +784,20 @@ class SQLiteBoard:
         with self.engine.begin() as db:
             db.exec_driver_sql("BEGIN IMMEDIATE" if write else "BEGIN")
             yield db
+
+    def consume_widget_login(self, signature: str, expires: int) -> bool:
+        """A signed widget response can be used once, including across restarts."""
+        with self.transaction(write=True) as db:
+            now = int(time())
+            db.execute(delete(widget_receipts).where(widget_receipts.c.expires <= now))
+            if expires <= now:
+                return False
+            result = db.execute(
+                insert(widget_receipts)
+                .values(digest=_digest(signature), expires=expires)
+                .on_conflict_do_nothing()
+            )
+            return result.rowcount == 1
 
     def record_event(self, event: str, *, telegram: bool = False) -> None:
         if telegram and event in TELEGRAM_EVENTS:

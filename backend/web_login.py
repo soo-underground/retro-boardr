@@ -1,12 +1,15 @@
 """Verify Telegram Login and exchange browser-bound challenges for team access."""
 
+import hmac
+import re
 import secrets
 import threading
 import unicodedata
 from collections import OrderedDict
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from hashlib import sha256
 from json import JSONDecodeError
 from time import monotonic, time
 
@@ -15,6 +18,15 @@ import jwt
 ISSUER = "https://oauth.telegram.org"
 TTL = 300
 MAX_PENDING = 2048
+WIDGET_FIELDS = {
+    "id",
+    "first_name",
+    "last_name",
+    "username",
+    "photo_url",
+    "auth_date",
+    "hash",
+}
 
 
 class InvalidLogin(Exception):
@@ -30,6 +42,7 @@ class _Attempt:
     expires: float
     value: str
     telegram_id: int | None
+    started: int = field(default_factory=lambda: int(time()))
     busy: bool = False
 
 
@@ -129,12 +142,45 @@ class WebLogin:
         return uid, _name_hint(claims.get("name"))
 
     def verify(self, browser: str, id_token: str) -> tuple[int, str, str]:
+        return self._confirm(
+            browser, lambda attempt: self._identity(id_token, attempt.value)
+        )
+
+    def verify_widget(
+        self,
+        browser: str,
+        nonce: str,
+        widget: dict[str, str | int],
+        bot_token: str,
+        consume: Callable[[str, int], bool],
+    ) -> tuple[int, str, str]:
+        def identify(attempt: _Attempt) -> tuple[int, str]:
+            # The widget signs auth_date, not the nonce. Bind this request to
+            # the open tab as well as preventing reuse with a new challenge.
+            if not nonce.isascii() or not secrets.compare_digest(nonce, attempt.value):
+                raise InvalidLogin
+            uid, name, auth_date, signature = _widget_identity(widget, bot_token)
+            now = int(time())
+            if (
+                auth_date < attempt.started - 30
+                or auth_date > now + 30
+                or now - auth_date >= TTL
+                or not consume(signature, auth_date + TTL)
+            ):
+                raise InvalidLogin
+            return uid, name
+
+        return self._confirm(browser, identify)
+
+    def _confirm(
+        self, browser: str, identify: Callable[[_Attempt], tuple[int, str]]
+    ) -> tuple[int, str, str]:
         with self._lock:
             attempt = self._active(browser)
             if attempt.telegram_id is not None:
                 raise InvalidLogin
-        # A key refresh can involve network IO. Recheck after releasing the lock.
-        uid, name = self._identity(id_token, attempt.value)
+        # Key refresh or a receipt write can block. Recheck after I/O.
+        uid, name = identify(attempt)
         with self._lock:
             if self._active(browser) is not attempt:
                 raise InvalidLogin
@@ -162,3 +208,32 @@ class WebLogin:
             with self._lock:
                 if self._attempts.get(browser) is attempt:
                     del self._attempts[browser]
+
+
+def _widget_identity(
+    fields: dict[str, str | int], bot_token: str
+) -> tuple[int, str, int, str]:
+    """Verify Telegram Login Widget fields without normalizing the signed text."""
+    signature = fields.get("hash")
+    if (
+        not bot_token
+        or not isinstance(signature, str)
+        or not re.fullmatch(r"[a-f0-9]{64}", signature)
+        or not fields.keys() <= WIDGET_FIELDS
+        or not {"auth_date", "id"} <= fields.keys()
+    ):
+        raise InvalidLogin
+    for key, value in fields.items():
+        if key in {"auth_date", "id"}:
+            if not re.fullmatch(r"[1-9][0-9]{0,15}", str(value)):
+                raise InvalidLogin
+        elif not isinstance(value, str) or "\n" in value or "\r" in value:
+            raise InvalidLogin
+    check = "\n".join(f"{k}={fields[k]}" for k in sorted(fields) if k != "hash")
+    secret = sha256(bot_token.encode()).digest()
+    expected = hmac.digest(secret, check.encode(), "sha256").hex()
+    uid = int(fields["id"])
+    if not secrets.compare_digest(expected, signature) or uid >= 2**52:
+        raise InvalidLogin
+    name = f"{fields.get('first_name', '')} {fields.get('last_name', '')}"
+    return uid, _name_hint(name), int(fields["auth_date"]), signature

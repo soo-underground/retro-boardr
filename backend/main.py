@@ -102,6 +102,15 @@ class WebVerify(Command):
     idToken: SecretStr = Field(max_length=8192)
 
 
+class WidgetVerify(BaseModel):
+    # Whitespace is part of the signed fields. Do not apply Command's trimming.
+    model_config = ConfigDict(extra="forbid", strict=True)
+    nonce: SecretStr = Field(max_length=128)
+    widget: dict[str, Annotated[str, Field(max_length=2048)] | int] = Field(
+        max_length=7, repr=False
+    )
+
+
 class WebRestore(Command):
     ticket: SecretStr = Field(max_length=128)
     teamId: int = Field(strict=True, ge=1, lt=2**63)
@@ -543,9 +552,20 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
 
     @app.post("/api/telegram/web/verify")
     @limiter.limit(tg_rate)
-    def verify_web_login(request: Request, response: Response, payload: WebVerify):
+    def verify_web_login(
+        request: Request, response: Response, payload: WebVerify | WidgetVerify
+    ):
         browser = request.cookies.get(WEB_BROWSER, "")
-        uid, name, ticket = web.verify(browser, payload.idToken.get_secret_value())
+        if isinstance(payload, WidgetVerify):
+            uid, name, ticket = web.verify_widget(
+                browser,
+                payload.nonce.get_secret_value(),
+                payload.widget,
+                bot_token,
+                store.consume_widget_login,
+            )
+        else:
+            uid, name, ticket = web.verify(browser, payload.idToken.get_secret_value())
         set_browser(response, browser)
         return {
             **profiles.list_for(telegram.Identity(uid, None)),

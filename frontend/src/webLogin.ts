@@ -1,9 +1,9 @@
-import { beginWebLogin, verifyWebLogin, type WebProfile } from './api'
+import { beginWebLogin, verifyWebLogin, type WebLoginProof, type WebProfile } from './api'
 
 const telegramOrigin = 'https://oauth.telegram.org'
 
-function waitForToken(popup: Window, signal: AbortSignal) {
-  return new Promise<string>((resolve, reject) => {
+function waitForProof(popup: Window, nonce: string, signal: AbortSignal) {
+  return new Promise<WebLoginProof>((resolve, reject) => {
     window.addEventListener('message', event => {
       if (event.origin !== telegramOrigin || event.source !== popup) return
       let data = event.data
@@ -15,8 +15,17 @@ function waitForToken(popup: Window, signal: AbortSignal) {
         }
       }
       if (data?.event !== 'auth_result') return
-      if (!data.error && typeof data.result === 'string' && data.result) resolve(data.result)
-      else reject(Error('Telegram не подтвердил вход. Попробуйте ещё раз.'))
+      const { result } = data
+      if (data.error || !result) {
+        reject(Error('Telegram не подтвердил вход. Попробуйте ещё раз.'))
+      } else if (typeof result === 'string') {
+        resolve({ idToken: result })
+      } else if (typeof result === 'object' && !Array.isArray(result) && typeof result.hash === 'string') {
+        // Login Widget signs the entire object. Only the server can verify it.
+        resolve({ widget: result, nonce })
+      } else {
+        reject(Error('Не удалось распознать ответ Telegram. Попробуйте войти ещё раз.'))
+      }
     }, { signal })
   })
 }
@@ -56,12 +65,12 @@ export async function loginWithTelegram(signal: AbortSignal): Promise<WebProfile
       lang: 'ru',
       nonce,
     })
-    const result = waitForToken(popup, attempt.signal)
+    const result = waitForProof(popup, nonce, attempt.signal)
     popup.location.replace(telegramOrigin + '/auth?' + params)
-    const token = await Promise.race([result, stopped])
+    const proof = await Promise.race([result, stopped])
     clearInterval(watch)
     popup.close()
-    return await Promise.race([verifyWebLogin(token, attempt.signal), stopped])
+    return await Promise.race([verifyWebLogin(proof, attempt.signal), stopped])
   } finally {
     clearInterval(watch)
     clearTimeout(timeout)

@@ -1,8 +1,10 @@
 """Telegram browser login against a local issuer key and a disposable board."""
 
+import hmac
 import os
 import secrets
-from time import monotonic
+from hashlib import sha256
+from time import monotonic, time
 from unittest.mock import AsyncMock
 
 import pytest
@@ -49,6 +51,133 @@ def verify(client, key, account=ACCOUNT):
     assert data["name"] == "Луна" and data["avatar"] is None
     assert data["ticket"] and data["expiresIn"] == web_login.TTL
     return data
+
+
+def signed_widget(**changes):
+    fields = {
+        "id": ACCOUNT,
+        "auth_date": int(time()),
+        "first_name": "Луна & Свет",
+        "last_name": "Кот ",
+        "username": "demo_cat",
+        "photo_url": "https://example.org/cat.png",
+        **changes,
+    }
+    check = "\n".join(f"{k}={v}" for k, v in sorted(fields.items()))
+    secret = sha256(os.environ[BOT_TOKEN].encode()).digest()
+    fields["hash"] = hmac.new(secret, check.encode(), sha256).hexdigest()
+    return fields
+
+
+def begin_widget(client, widget):
+    challenge = client.post(BEGIN, json={}).raise_for_status().json()
+    return {"widget": widget, "nonce": challenge["nonce"]}
+
+
+def test_widget_restores_mini_app_member_only_after_verification(app):
+    with browser(app, embedded=True) as mini, browser(app) as web:
+        original = post(
+            mini, "teams", name="Кот", teamName="Лес", initData=signed_data(ACCOUNT)
+        )
+        proof = begin_widget(web, signed_widget())
+        response = web.post(VERIFY, json=proof).raise_for_status()
+        assert response.headers["cache-control"] == "no-store"
+        assert all(
+            value not in response.text
+            for value in (proof["widget"]["hash"], "demo_cat", "cat.png")
+        )
+        confirmed = response.json()
+        assert confirmed["name"] == "Луна & Свет Кот"
+        assert [p["teamId"] for p in confirmed["profiles"]] == [original["team"]["id"]]
+        assert state(web)["me"] is None
+        restored = post(
+            web,
+            "telegram/web/restore",
+            ticket=confirmed["ticket"],
+            teamId=original["team"]["id"],
+        )
+        assert restored["me"] == original["me"]
+        assert restored["team"] == original["team"]
+        assert not restored["telegram"]["enabled"]
+
+
+def test_widget_confirmation_is_bound_and_single_use_across_restarts(app, tmp_path):
+    widget = signed_widget(id=str(ACCOUNT), auth_date=str(int(time())))
+    with browser(app) as first, browser(app) as other:
+        proof = begin_widget(first, widget)
+        assert other.post(VERIFY, json=proof).status_code == 401
+        alternate = begin_widget(other, widget)
+        assert other.post(VERIFY, json=proof).status_code == 401
+        new = begin_widget(first, widget)
+        assert first.post(VERIFY, json=proof).status_code == 401
+        assert first.post(VERIFY, json=new).status_code == 200
+        assert first.post(VERIFY, json=new).status_code == 401
+        assert other.post(VERIFY, json=alternate).status_code == 401
+    with browser(create_app(tmp_path / "web.db")) as restarted:
+        assert (
+            restarted.post(VERIFY, json=begin_widget(restarted, widget)).status_code
+            == 401
+        )
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"id": ACCOUNT + 1},
+        {"username": "changed"},
+        {"first_name": "Иное имя"},
+        {"photo_url": "https://example.org/other.png"},
+        {"last_name": "Кот"},
+        {"hash": "0" * 64},
+    ],
+)
+def test_widget_signature_covers_every_field(app, change):
+    with browser(app) as web:
+        proof = begin_widget(web, signed_widget())
+        altered = {**proof, "widget": {**proof["widget"], **change}}
+        denied = web.post(VERIFY, json=altered)
+        assert denied.status_code == 401 and "profiles" not in denied.json()
+        assert web.post(VERIFY, json=proof).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"id": 0},
+        {"id": 2**52},
+        {"id": "00012"},
+        {"id": True},
+        {"id": 1.0},
+        {"first_name": "Искра\nid=1"},
+        {"photo_url": {"url": "invalid"}},
+        {"username": "a" * 2049},
+        {"auth_date": "bad"},
+    ],
+)
+def test_invalid_widget_fields_do_not_grant_access(app, changes):
+    with browser(app) as web:
+        proof = begin_widget(web, signed_widget(**changes))
+        result = web.post(VERIFY, json=proof)
+        assert result.status_code in {401, 422}
+        assert proof["widget"]["hash"] not in result.text
+        assert state(web)["me"] is None
+
+
+@pytest.mark.parametrize("offset", [-301, -60, 120])
+def test_widget_must_be_fresh_and_close_to_the_current_attempt(app, offset):
+    with browser(app) as web:
+        proof = begin_widget(web, signed_widget(auth_date=int(time()) + offset))
+        assert web.post(VERIFY, json=proof).status_code == 401
+
+
+def test_widget_rejects_mixed_proofs_and_missing_signature_or_nonce(app):
+    with browser(app) as web:
+        proof = begin_widget(web, signed_widget())
+        mixed = {**proof, "idToken": "invalid"}
+        assert web.post(VERIFY, json=mixed).status_code == 422
+        assert web.post(VERIFY, json={"widget": proof["widget"]}).status_code == 422
+        del proof["widget"]["hash"]
+        assert web.post(VERIFY, json=proof).status_code == 401
 
 
 def test_mini_app_owner_can_choose_the_same_profile_in_the_browser(app, key):

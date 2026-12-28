@@ -6,6 +6,11 @@ const oauth = 'https://oauth.telegram.org'
 const ticket = 'fake-web-ticket'
 const idToken = 'fake-id-token'
 const nonce = 'n'.repeat(43)
+const widget = {
+  id: 8_000_000_000_001, first_name: 'Лиса', last_name: 'Тестовая', username: 'test_fox',
+  photo_url: 'https://example.org/fox.jpg', auth_date: Math.floor(Date.now() / 1000), hash: 'ab'.repeat(32),
+}
+type Reply = { result: string | typeof widget | false; error?: string }
 const login = (page: Page) => page.getByRole('button', { name: 'Войти через Telegram' })
 const telegram = { bot: 'retro_test_bot', linked: false, enabled: false, webLogin: true }
 const guest: Snapshot = {
@@ -16,7 +21,9 @@ const guest: Snapshot = {
 test.afterEach(async ({ context }) => context.unrouteAll({ behavior: 'wait' }))
 
 // Keep real popup origins and postMessage, without sending any requests to Telegram.
-async function openLogin(page: Page, baseURL: string, action: 'restore' | 'join' | 'teams') {
+async function openLogin(
+  page: Page, baseURL: string, action: 'restore' | 'join' | 'teams', reply: Reply = { result: idToken },
+) {
   const origin = new URL(baseURL).origin
   const context = page.context()
   const profile = { teamId: 7, teamName: 'Причал', name: 'Парус', round: 1, remaining: 0 }
@@ -27,20 +34,25 @@ async function openLogin(page: Page, baseURL: string, action: 'restore' | 'join'
     const request = route.request()
     const url = new URL(request.url())
     const path = url.pathname
-    expect(request.url() + JSON.stringify(request.headers())).not.toMatch(/fake-id-token|fake-web-ticket/)
+    const metadata = request.url() + JSON.stringify(request.headers())
+    expect(metadata).not.toMatch(/fake-id-token|fake-web-ticket/)
+    expect(metadata).not.toContain(widget.hash)
     if (url.origin === oauth && path === '/auth') {
       expect(request.method()).toBe('GET')
-      expect(request.url() + JSON.stringify(request.headers())).not.toContain(code)
+      expect(metadata).not.toContain(code)
       expect(request.url()).not.toContain('source-check')
       expect(Object.fromEntries(url.searchParams)).toEqual({
         response_type: 'post_message', client_id: '1234', origin, redirect_uri: origin + '/',
         scope: 'openid profile', lang: 'ru', nonce,
       })
+      const asString = action === 'join' || typeof reply.result !== 'string'
       return route.fulfill({ contentType: 'text/html; charset=utf-8', body: `
-        <button onclick="const data = {event:'auth_result',result:'${idToken}'};
-          opener.postMessage(${action === 'join' ? 'JSON.stringify(data)' : 'data'}, '${origin}')">
-          Подтвердить
-        </button>` })
+        <button>Подтвердить</button>
+        <script>
+          const data = ${JSON.stringify({ event: 'auth_result', ...reply })}
+          document.querySelector('button').onclick = () =>
+            opener.postMessage(${asString ? 'JSON.stringify(data)' : 'data'}, '${origin}')
+        </script>` })
     }
     if (url.origin !== origin) return route.abort()
     if (path === '/other-origin') return route.fulfill({ contentType: 'text/html', body: 'Test' })
@@ -62,7 +74,7 @@ async function openLogin(page: Page, baseURL: string, action: 'restore' | 'join'
       return route.fulfill({ json: { clientId: '1234', nonce } })
     }
     if (path === '/api/telegram/web/verify') {
-      expect(data).toEqual({ idToken })
+      expect(data).toEqual(typeof reply.result === 'object' ? { widget, nonce } : { idToken })
       return route.fulfill({ json: {
         profiles: action === 'restore' ? [profile] : [], avatar: null, name: 'Лиса', ticket, expiresIn: 300,
       } })
@@ -89,20 +101,35 @@ async function openLogin(page: Page, baseURL: string, action: 'restore' | 'join'
   return { popup, confirm, writes }
 }
 
-test('Telegram в браузере открывает выбранную команду только после подтверждения', async ({ page, baseURL }) => {
-  const { confirm, writes } = await openLogin(page, baseURL!, 'restore')
-  await confirm.click()
-  await expect(page.getByText(/^Мои команды/)).toBeVisible()
-  const team = page.getByRole('button', { name: /Причал/ })
-  await expect(team).toContainText('Парус')
-  expect(writes).toEqual(['begin', 'verify'])
-  const stored = await page.evaluate(() =>
-    JSON.stringify([location.href, history.state, localStorage, sessionStorage, document.cookie]))
-  expect(stored).not.toMatch(/fake-id-token|fake-web-ticket/)
-  await team.click()
-  await expect(page.locator('.people')).toContainText('Причал')
-  expect(writes).toEqual(['begin', 'verify', 'restore'])
-})
+for (const [format, result] of [['JWT', idToken], ['Widget', widget]] as const) {
+  test(`Telegram открывает выбранную команду только после подтверждения (${format})`, async ({ page, baseURL }) => {
+    const { confirm, writes } = await openLogin(page, baseURL!, 'restore', { result })
+    await confirm.click()
+    await expect(page.getByText(/^Мои команды/)).toBeVisible()
+    const team = page.getByRole('button', { name: /Причал/ })
+    await expect(team).toContainText('Парус')
+    expect(writes).toEqual(['begin', 'verify'])
+    const stored = await page.evaluate(() =>
+      JSON.stringify([location.href, history.state, localStorage, sessionStorage, document.cookie]))
+    expect(stored).not.toMatch(/fake-id-token|fake-web-ticket/)
+    expect(stored).not.toContain(widget.hash)
+    await team.click()
+    await expect(page.locator('.people')).toContainText('Причал')
+    expect(writes).toEqual(['begin', 'verify', 'restore'])
+  })
+}
+
+for (const reply of [{ result: false }, { result: widget, error: 'access_denied' }] as const) {
+  const reason = reply.result === false ? 'отказ' : 'ошибка при передаче профиля'
+  test(`Telegram в браузере не выполняет вход — ${reason}`, async ({ page, baseURL }) => {
+    const { confirm, writes } = await openLogin(page, baseURL!, 'restore', reply)
+    await confirm.click()
+    await expect(page.getByRole('alert')).toBeVisible()
+    await expect(login(page)).toBeEnabled()
+    await expect(page.getByLabel('Имя или ник')).toHaveValue('')
+    expect(writes).toEqual(['begin'])
+  })
+}
 
 for (const action of ['join', 'teams'] as const) {
   const submit = action === 'join' ? 'Войти в команду' : 'Создать команду'
@@ -122,14 +149,21 @@ for (const action of ['join', 'teams'] as const) {
 
 test('сообщения из другого окна или с другого домена и отмена не выполняют вход', async ({ page, baseURL }) => {
   const { popup, writes } = await openLogin(page, baseURL!, 'restore')
-  const data = { event: 'auth_result', result: idToken }
-  await page.evaluate(({ data, oauth }) => {
-    window.dispatchEvent(new MessageEvent('message', { data, source: window, origin: oauth }))
-  }, { data, oauth })
+  const messages = [
+    { event: 'auth_result', result: idToken },
+    JSON.stringify({ event: 'auth_result', result: widget }),
+  ]
+  await page.evaluate(({ messages, oauth }) => {
+    for (const data of messages) {
+      window.dispatchEvent(new MessageEvent('message', { data, source: window, origin: oauth }))
+    }
+  }, { messages, oauth })
   const other = new URL('/other-origin', baseURL!).href
   await popup.evaluate(url => location.replace(url), other)
   await popup.waitForURL(other)
-  await popup.evaluate(data => opener.postMessage(data, location.origin), data)
+  await popup.evaluate(messages => {
+    for (const data of messages) opener.postMessage(data, location.origin)
+  }, messages)
   expect(writes).toEqual(['begin'])
   await popup.close()
   await expect(page.getByRole('alert')).toHaveText('Вход через Telegram отменён.')

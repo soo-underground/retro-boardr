@@ -140,8 +140,10 @@ export function beginWebLogin(signal: AbortSignal) {
   return json<{ clientId: string; nonce: string }>('telegram/web/begin', 'POST', {}, undefined, signal)
 }
 
-export function verifyWebLogin(idToken: string, signal: AbortSignal) {
-  return json<WebProfile>('telegram/web/verify', 'POST', { idToken }, undefined, signal)
+export type WebLoginProof = { idToken: string } | { widget: Record<string, unknown>; nonce: string }
+
+export function verifyWebLogin(proof: WebLoginProof, signal: AbortSignal) {
+  return json<WebProfile>('telegram/web/verify', 'POST', proof, undefined, signal)
 }
 
 export function invitation(code: string) {
