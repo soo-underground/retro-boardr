@@ -106,6 +106,91 @@ def test_teams_are_isolated_even_with_matching_nicknames(tmp_path):
         assert state(a) == before
 
 
+def test_author_can_correct_text_without_reopening_results(tmp_path, monkeypatch):
+    monkeypatch.setenv("RETRO_MAX_CARDS", "1")
+    app = create_app(tmp_path / "test.db")
+    with local_client(app) as owner, local_client(app) as author:
+        team = create_team(owner)["team"]
+        join(author, team["code"])
+        item = post(author, "/api/cards", text="Идея", category="idea")["cards"][0]
+        endpoint = f"/api/cards/{item['id']}"
+        voted = vote(owner, item["id"], "like")
+        before = state(author)
+        assert before["ready"] and before["pendingMatchIds"] == [item["id"]]
+        payload = {"originalText": "Идея", "text": "  Новая формулировка  "}
+        saved = author.patch(endpoint, json=payload, headers={"X-Round": "1"})
+        for snapshot in (before, voted):
+            snapshot["cards"][0]["text"] = "Новая формулировка"
+        assert saved.raise_for_status().json() == before
+        assert state(owner) == voted
+        assert author.patch(endpoint, json=payload).json() == before
+        assert claim(author, item["id"]) == {"claimed": True}
+        stale = {**payload, "text": "Из старой вкладки"}
+        assert author.patch(endpoint, json=stale).status_code == 409
+        updated = {"originalText": "Новая формулировка", "text": "Итог"}
+        result = author.patch(endpoint, json=updated).raise_for_status().json()
+        assert result["pendingMatchIds"] == []
+        assert result["cards"][0]["text"] == "Итог"
+        assert claim(author, item["id"]) == {"claimed": False}
+
+
+def test_edit_requires_active_author_in_current_team_and_round(tmp_path):
+    app = create_app(tmp_path / "test.db")
+    with (
+        local_client(app) as owner,
+        local_client(app) as author,
+        local_client(app) as stranger,
+    ):
+        team = create_team(owner)["team"]
+        member = join(author, team["code"])["me"]
+        before = card(author, "Тема")
+        endpoint = f"/api/cards/{before['cards'][0]['id']}"
+        payload = {"originalText": "Тема", "text": "Правка"}
+        assert stranger.patch(endpoint, json=payload).status_code == 401
+        create_team(stranger, member["name"])
+        assert stranger.patch(endpoint, json=payload).status_code == 404
+        assert owner.patch(endpoint, json=payload).status_code == 403
+        for key in ("X-User-Id", "X-Team-Id", "X-Round"):
+            response = author.patch(endpoint, json=payload, headers={key: "999"})
+            assert response.status_code == 409
+        assert state(author) == before
+        after = post(owner, f"/api/members/{member['id']}/remove")
+        assert author.patch(endpoint, json=payload).status_code == 401
+        join(author, after["team"]["code"], member["name"])
+        assert author.patch(endpoint, json=payload).status_code == 403
+        post(owner, "/api/rounds", round=1)
+        assert author.patch(endpoint, json=payload).status_code == 404
+        assert state(owner)["cards"] == []
+
+
+def test_card_edits_only_accept_text_and_share_a_per_author_limit(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("RETRO_CARDS_PER_MINUTE", "2")
+    app = create_app(tmp_path / "test.db")
+    with local_client(app) as author:
+        create_team(author)
+        card(author, "Раз")
+        first, second = card(author, "Два")["cards"]
+        path = f"/api/cards/{first['id']}"
+        payload = {"originalText": "Раз", "text": "Правка"}
+        for extra in (
+            {"text": "  "},
+            {"text": "а" * 501},
+            {"text": "а\x00б"},
+            {"category": "good"},
+            {"authorId": 2},
+        ):
+            assert author.patch(path, json={**payload, **extra}).status_code == 422
+        assert author.patch(path, json=payload).status_code == 200
+        assert author.patch(path, json=payload).status_code == 200
+        response = author.patch(
+            f"/api/cards/{second['id']}", json={**payload, "originalText": "Два"}
+        )
+        assert response.status_code == 429
+        assert state(author)["cards"][1] == second
+
+
 def test_only_owner_can_manage_members_and_start_discussion(tmp_path):
     app = create_app(tmp_path / "test.db")
     with (

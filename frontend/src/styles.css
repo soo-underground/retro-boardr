@@ -994,6 +994,19 @@ textarea {
 .decision > div:first-child {
   min-width: 0;
 }
+.own-card .subtle {
+  min-height: 40px;
+  flex: none;
+  font-size: 14px;
+  gap: 6px;
+}
+.edit-card p {
+  margin-top: 10px;
+}
+.edit-card [role='alert'] {
+  margin-bottom: 16px;
+  color: var(--red);
+}
 .decision .category {
   font-size: 12px;
   margin-bottom: 7px;
@@ -1433,6 +1446,14 @@ textarea {
   .decision,
   .history summary {
     padding: 15px;
+  }
+  .own-card {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+  }
+  .own-card .subtle {
+    align-self: flex-end;
   }
   dialog section {
     padding: 26px 20px;

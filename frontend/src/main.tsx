@@ -5,12 +5,13 @@ import {
   LogOut,
   X,
   Plus,
+  Pencil,
   Heart,
   ArrowUpRight,
   TriangleAlert,
 } from 'lucide-react'
 import '@fontsource-variable/onest'
-import { categoryOrder, recordPageEvent, type Category, type TeamState } from './api'
+import { categoryOrder, recordPageEvent, type Card, type Category, type TeamState } from './api'
 import { categories, firstDeck } from './categories'
 import { mini, ready } from './telegram'
 import { SoloDemo } from './SoloDemo'
@@ -60,7 +61,7 @@ function Help({ telegram }: { telegram: boolean }) {
             </li>
             <li>
               Расскажите, что мешало, что получилось или что стоит улучшить. Карточку можно
-              добавить в любой момент.
+              добавить в любой момент. Исправить текст можно в разделе «Мои карточки».
             </li>
             <li>
               Все карточки коллег собраны в одной колоде. Смахните вправо, чтобы поддержать
@@ -89,6 +90,76 @@ function Help({ telegram }: { telegram: boolean }) {
         </section>
       </dialog>
     </>
+  )
+}
+
+function CardNote({ text, setText, editing = false, busy, placeholder }: {
+  text: string
+  setText: (text: string) => void
+  editing?: boolean
+  busy: boolean
+  placeholder?: string
+}) {
+  return (
+    <div className="note">
+      <textarea
+        id={editing ? 'edit-issue' : 'issue'}
+        placeholder={placeholder}
+        aria-label={editing ? 'Текст карточки' : undefined}
+        autoFocus
+        disabled={busy}
+        maxLength={500}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) e.currentTarget.form?.requestSubmit()
+        }}
+      />
+      <small>{text.length} / 500</small>
+    </div>
+  )
+}
+
+function EditCardDialog({ card, send, busy, close }: Controls & { card: Card; close: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [text, setText] = useState(card.text)
+  const [error, setError] = useState('')
+  const updated = text.trim()
+  const changed = updated.length > 0 && updated !== card.text
+  useLayoutEffect(() => {
+    dialog.current?.showModal()
+  }, [])
+  return (
+    <dialog
+      className="edit-card"
+      aria-labelledby="edit-title"
+      ref={dialog}
+      onClose={close}
+      onCancel={(e) => { if (busy) e.preventDefault() }}
+    >
+      <section>
+        <h2 id="edit-title">Редактировать карточку</h2>
+        <p>Оценки сохранятся. Если хотите предложить другую тему, создайте новую карточку.</p>
+        <form onSubmit={async (e) => {
+          e.preventDefault()
+          if (!changed || busy) return
+          setError('')
+          const saved = await send({
+            kind: 'edit', id: card.id, originalText: card.text, text: updated,
+          }, setError)
+          if (saved) dialog.current?.close()
+        }}>
+          <CardNote text={text} setText={setText} busy={busy} editing />
+          {error && <small role="alert">{error}</small>}
+          <div className="form-actions">
+            <button type="button" className="subtle" disabled={busy} onClick={() => dialog.current?.close()}>
+              Отмена
+            </button>
+            <button className="primary" disabled={!changed || busy}>Сохранить</button>
+          </div>
+        </form>
+      </section>
+    </dialog>
   )
 }
 
@@ -145,20 +216,7 @@ function Composer({
           ? 'С лайком карточка попадёт в итоги. Ради неё встречу собирать не придётся.'
           : 'Одного лайка от коллеги хватит, чтобы обсудить тему на ретро.'}
       </p>
-      <div className="note">
-        <textarea
-          id="issue"
-          placeholder={selected.placeholder}
-          autoFocus
-          maxLength={500}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) e.currentTarget.form?.requestSubmit()
-          }}
-        />
-        <small>{text.length} / 500</small>
-      </div>
+      <CardNote text={text} setText={setText} busy={busy} placeholder={selected.placeholder} />
       <div className="form-actions">
         <button className="subtle" disabled={busy} type="button" onClick={onClose}>
           {text.trim() ? 'Отмена' : pending ? 'Сразу к оценке' : 'Пропустить'}
@@ -200,6 +258,7 @@ function Workspace({ state, busy, send }: Controls & { state: TeamState }) {
   const fromReminder = mini?.teamId === state.team.id && pending.length > 0
   const [composing, setComposing] = useState(!fromReminder && mine.length === 0 && !state.ready)
   const [draft, setDraft] = useState('')
+  const [editing, setEditing] = useState<Card>()
   const [category, setCategory] = useState<Category>('problem')
   useEffect(() => {
     if (state.ready) setComposing(false)
@@ -209,6 +268,9 @@ function Workspace({ state, busy, send }: Controls & { state: TeamState }) {
   return (
     <main className="workspace">
       <MatchNotice state={state} />
+      {editing && (
+        <EditCardDialog card={editing} send={send} busy={busy} close={() => setEditing(undefined)} />
+      )}
       <div className="toolbar">
         <div className="stage">
           {composing ? 'Новая карточка' : state.ready ? 'Итоги' : 'Голосование'}
@@ -260,8 +322,11 @@ function Workspace({ state, busy, send }: Controls & { state: TeamState }) {
                 Мои карточки <span>{mine.length}</span>
               </summary>
               {mine.map((c) => (
-                <div key={c.id} className="decision">
+                <div key={c.id} className="decision own-card">
                   <HistoryCard category={c.category} text={c.text} />
+                  <button className="subtle" disabled={busy} onClick={() => setEditing(c)}>
+                    <Pencil size={15} aria-hidden="true" /> Редактировать
+                  </button>
                 </div>
               ))}
             </details>

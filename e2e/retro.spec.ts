@@ -409,6 +409,65 @@ test('двое участников голосуют и видят одну до
   }
 })
 
+test('только автор правит текст, колода и итоги обновляются с сохранением лайка', async ({
+  page: owner, browser, baseURL,
+}) => {
+  const author = await browser.newPage({ baseURL, viewport: { width: 320, height: 680 } })
+  const original = 'Долго ждали ревю'
+  const corrected = 'Долго ждали ревью'
+  const final = 'Ждали ревью два дня'
+  try {
+    await owner.goto('/')
+    await createTeam(owner, 'Поток', 'Ветер')
+    await author.goto(await inviteLink(owner))
+    await enter(author, 'Лист')
+    await submit(author, original)
+    await author.getByRole('button', { name: 'Новая карточка' }).click()
+    await submit(author, 'Назначить дежурного', 'Идея')
+    await author.locator('summary').filter({ hasText: 'Мои карточки' }).click()
+    const edits = author.getByRole('button', { name: /^Редактировать/ })
+    await expect(edits).toHaveCount(2)
+    await owner.getByRole('button', { name: 'Сразу к оценке' }).click()
+    const current = owner.locator('.swipe p')
+    await expect(current).toHaveText(original)
+    await expect(owner.getByRole('button', { name: /^Редактировать/ })).toHaveCount(0)
+
+    const dialog = author.getByRole('dialog')
+    const field = dialog.getByLabel('Текст карточки')
+    const save = dialog.getByRole('button', { name: 'Сохранить' })
+    await edits.first().click()
+    await expect(field).toHaveValue(original)
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await field.fill('   ')
+    await expect(save).toBeDisabled()
+    await field.fill('Отменённая правка')
+    await dialog.getByRole('button', { name: 'Отмена' }).click()
+    await edits.first().click()
+    await expect(field).toHaveValue(original)
+    await field.fill(corrected)
+    await save.click()
+    await expect(current).toHaveText(corrected)
+
+    await owner.getByRole('button', { name: /^Лайк/ }).click()
+    await expect(current).toHaveText('Назначить дежурного')
+    await owner.getByRole('button', { name: /^Дизлайк/ }).click()
+    await expect(author.locator('.topic p')).toHaveText(corrected)
+    await author.getByRole('button', { name: 'Закрыть уведомление' }).click()
+    await edits.first().click()
+    await field.fill(final)
+    await save.click()
+    for (const page of [author, owner]) {
+      await expect(page.locator('.results h1')).toHaveText('Обсудим вместе')
+      await expect(page.locator('.topic p')).toHaveText(final)
+      await expect(page.getByLabel('Лайков 1')).toBeVisible()
+    }
+    await owner.getByText('Мои оценки').click()
+    await expect(owner.getByRole('button', { name: /^Редактировать/ })).toHaveCount(0)
+  } finally {
+    await author.close()
+  }
+})
+
 test('первая колода идёт по категориям, после итогов новые карточки идут по времени добавления', async ({
   page: owner,
   browser,
@@ -651,7 +710,7 @@ test('создатель начинает новый раунд для всей 
     await owner.getByRole('button', { name: /^Лайк/ }).click()
     await expect(owner.locator('.topic')).toContainText(previous)
     await expect(owner.getByText('Мои оценки')).toBeVisible()
-    await expect(member.getByText('Мои карточки')).toBeVisible()
+    await expect(member.locator('summary').filter({ hasText: 'Мои карточки' })).toBeVisible()
     await expect(member.getByRole('status')).toContainText(previous)
     await member.getByRole('button', { name: 'Новая карточка' }).click()
     const draft = member.getByLabel('Что мешало работе?')

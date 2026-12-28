@@ -192,6 +192,14 @@ class OwnCard(Exception):
     pass
 
 
+class NotAuthor(Exception):
+    pass
+
+
+class CardChanged(Exception):
+    pass
+
+
 class UnknownTeam(Exception):
     pass
 
@@ -989,6 +997,31 @@ class SQLiteBoard:
             if self.telegram_bot:
                 notifications.after_write(db, state, event="card")
             return state
+
+    def edit_card(
+        self,
+        token: str,
+        card_id: int,
+        text: str,
+        original_text: str,
+        expected: int | None = None,
+    ) -> State:
+        with self.transaction(write=True) as db:
+            viewer = _require_viewer(db, token)
+            number = _current_round(db, viewer, expected)
+            scope = _round_cards(viewer, number) & (cards.c.id == card_id)
+            card = db.execute(
+                select(cards.c.author_id, cards.c.text).where(scope)
+            ).one_or_none()
+            if card is None:
+                raise UnknownCard
+            if card.author_id != viewer.id:
+                raise NotAuthor
+            if card.text != original_text and card.text != text:
+                raise CardChanged
+            # A correction preserves the votes, matches and current decision.
+            db.execute(update(cards).where(scope).values(text=text))
+            return _state(db, viewer)
 
     def vote(self, token: str, card_id: int, choice: Choice) -> State:
         with self.transaction(write=True) as db:

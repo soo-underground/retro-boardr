@@ -15,6 +15,7 @@ from sqlalchemy import (
     Table,
     UniqueConstraint,
     delete,
+    func,
     select,
     update,
 )
@@ -27,6 +28,8 @@ from .domain import State
 
 if TYPE_CHECKING:
     from .storage import SQLiteBoard
+
+MATCH_WINDOW = 30
 
 metadata = MetaData()
 progress = Table(
@@ -166,7 +169,7 @@ def after_write(
     if match_id is not None:
         author = next(c.authorId for c in state.cards if c.id == match_id)
         if author in members:
-            _enqueue(db, team, "match", [author], match_id=match_id)
+            _enqueue(db, team, "match", [author], delay=MATCH_WINDOW, match_id=match_id)
 
     outcome = _outcome(state)
     if outcome is None:
@@ -218,25 +221,47 @@ def _quantity(count: int, one: str, few: str, many: str) -> str:
     return f"{count} {word}"
 
 
-def _text(db, job, state) -> str | None:
+def _batch(db, job):
+    if job.kind != "match":
+        return [job]
+    # Each first like has its own deadline. Include later likes from the
+    # first 30 seconds, even if their individual deadlines haven't passed.
+    # On retry, keep only the jobs rescheduled together.
+    end = job.due if job.attempts else job.due + MATCH_WINDOW
+    return db.execute(
+        select(outbox).where(
+            outbox.c.kind == "match",
+            outbox.c.user_id == job.user_id,
+            outbox.c.team_id == job.team_id,
+            outbox.c.round_number == job.round_number,
+            outbox.c.attempts == job.attempts,
+            outbox.c.due.between(job.due, end),
+        )
+    ).all()
+
+
+def _text(db, batch, state) -> str | None:
     from .storage import cards, votes
 
+    job = batch[0]
     if job.kind == "match":
         liked = (
             select(votes.c.card_id)
-            .where(votes.c.card_id == job.match_id, votes.c.choice == "like")
+            .where(votes.c.card_id == cards.c.id, votes.c.choice == "like")
             .exists()
         )
-        valid = db.scalar(
-            select(cards.c.id).where(
-                cards.c.id == job.match_id,
+        count = db.scalar(
+            select(func.count(cards.c.id)).where(
+                cards.c.id.in_([item.match_id for item in batch]),
                 cards.c.author_id == job.user_id,
                 cards.c.team_id == job.team_id,
                 cards.c.round_number == job.round_number,
                 (cards.c.former_likes > 0) | liked,
             )
         )
-        return "У вас мэтч! Вашу карточку поддержали." if valid else None
+        if count > 1:
+            return f"У вас {_quantity(count, 'мэтч', 'мэтча', 'мэтчей')}!"
+        return "У вас мэтч! Вашу карточку поддержали." if count else None
     if job.kind == "results":
         outcome = _outcome(state)
         if not outcome or outcome == job.previous:
@@ -270,9 +295,10 @@ def _text(db, job, state) -> str | None:
     return f"{title} Вам осталось оценить {count}."
 
 
-def _message(db, job) -> Message | None:
+def _message(db, batch) -> Message | None:
     from . import storage
 
+    job = batch[0]
     profiles = storage.telegram_profiles
     users = storage.users
     chat_id = db.scalar(
@@ -287,7 +313,7 @@ def _message(db, job) -> Message | None:
     )
     if chat_id:
         state = storage._state(db, storage.Viewer(job.user_id, job.team_id))
-        if state.team.round == job.round_number and (text := _text(db, job, state)):
+        if state.team.round == job.round_number and (text := _text(db, batch, state)):
             return Message(chat_id, job.team_id, text)
     return None
 
@@ -317,8 +343,9 @@ def dispatch_one(store: "SQLiteBoard", token: str, bot_username: str) -> bool:
         ).first()
         if not job:
             return False
-        key = outbox.c.id == job.id
-        message = _message(db, job)
+        batch = _batch(db, job)
+        key = outbox.c.id.in_([item.id for item in batch])
+        message = _message(db, batch)
         if not message or job.attempts >= 4:
             db.execute(delete(outbox).where(key))
             return True

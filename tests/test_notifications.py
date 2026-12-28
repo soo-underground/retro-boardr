@@ -101,8 +101,11 @@ def test_match_is_private_once_and_independent_of_browser_claim(board, team, dra
     card = board.add_card(owner, "Скрытый текст").cards[0].id
     board.vote(guest, card, "like")
     assert board.claim_match(owner, card)
-    (message,) = drain()
-    assert message.chat_id == 101 and "мэтч" in message.text
+    (message,) = drain(30)
+    assert (
+        message.chat_id == 101
+        and message.text == "У вас мэтч! Вашу карточку поддержали."
+    )
     assert all(value not in message.text for value in ("Коллега", "Скрытый", "Автор"))
     for choice in ("like", "dislike", "like"):
         board.vote(guest, card, choice)
@@ -110,6 +113,134 @@ def test_match_is_private_once_and_independent_of_browser_claim(board, team, dra
     board.vote(guest, withdrawn, "like")
     board.vote(guest, withdrawn, "dislike")
     assert drain(30) == []
+
+
+def test_correction_is_silent_and_keeps_pending_match(board, team, drain):
+    owner, guest = team
+    board.join_team("", "c", board.state(owner).team.code, "Третий")
+    card = board.add_card(owner, "Тема").cards[0].id
+    board.vote(guest, card, "like")
+    before = board.statistics()
+    assert drain(20) == []
+    board.edit_card(owner, card, "Обновление", "Тема")
+    assert board.statistics() == before
+    (message,) = drain(10)
+    assert message.text == "У вас мэтч! Вашу карточку поддержали."
+    board.edit_card(owner, card, "Итог", "Обновление")
+    assert drain(60) == []
+
+
+def test_match_digest_counts_supported_cards_from_the_first_like(board, team, drain):
+    owner, guest = team
+    _, third = board.join_team("", "c", board.state(owner).team.code, "Третий")
+    cards = [board.add_card(owner, f"Тема {i}").cards[-1].id for i in range(5)]
+    board.vote(guest, cards[0], "like")
+    assert drain(20) == []
+    board.vote(third, cards[0], "like")
+    for card in cards[1:-1]:
+        board.vote(guest, card, "like")
+    board.vote(guest, cards[1], "dislike")
+    assert drain(9) == []
+    board.vote(guest, cards[-1], "like")
+    board.engine.dispose()
+    board.initialize()
+    (message,) = drain(1)
+    assert message == notifications.Message(
+        101, board.state(owner).team.id, "У вас 4 мэтча!"
+    )
+    assert drain(60) == []
+    assert board.statistics()["totals"]["tg_sent"] == 1
+
+
+def test_match_digests_are_separate_per_author_and_team(board, team, drain):
+    owner, guest = team
+    first = board.state(owner).team
+    board.join_team("", "c", first.code, "Третий")
+    other, author = board.create_team("", "d", "Другая", "Автор")
+    subscribe(board, other, 101)
+    _, voter = board.join_team("", "e", other.team.code, "Коллега")
+    board.join_team("", "f", other.team.code, "Третий")
+    for writer, reader, count in [
+        (owner, guest, 2),
+        (guest, owner, 5),
+        (author, voter, 11),
+    ]:
+        for i in range(count):
+            card = board.add_card(writer, f"Тема {i}").cards[-1].id
+            board.vote(reader, card, "like")
+    assert sorted(drain(30)) == [
+        notifications.Message(101, first.id, "У вас 2 мэтча!"),
+        notifications.Message(101, other.team.id, "У вас 11 мэтчей!"),
+        notifications.Message(102, first.id, "У вас 5 мэтчей!"),
+    ]
+
+
+def test_late_worker_keeps_match_windows_and_former_members_likes(
+    board, team, drain, monkeypatch
+):
+    owner, guest = team
+    board.join_team("", "c", board.state(owner).team.code, "Третий")
+    cards = [board.add_card(owner, f"Тема {i}").cards[-1].id for i in range(3)]
+    board.vote(guest, cards[0], "like")
+    later = notifications.time() + 31
+    with monkeypatch.context() as patch:
+        patch.setattr(notifications, "time", lambda: later)
+        for card in cards[1:]:
+            board.vote(guest, card, "like")
+        board.remove_member(owner, board.state(guest).me.id)
+    assert [m.text for m in drain(61)] == [
+        "У вас мэтч! Вашу карточку поддержали.",
+        "У вас 2 мэтча!",
+    ]
+
+
+def test_match_retry_rechecks_likes_and_preserves_a_new_inflight_match(
+    board, team, drain, monkeypatch
+):
+    owner, guest = team
+    board.join_team("", "c", board.state(owner).team.code, "Третий")
+    first, second, later = [
+        board.add_card(owner, f"Тема {i}").cards[-1].id for i in range(3)
+    ]
+    board.vote(guest, first, "like")
+    board.vote(guest, second, "like")
+    board.vote(guest, later, "dislike")
+
+    def throttled(token, bot, message):
+        assert message.text == "У вас 2 мэтча!"
+        board.vote(guest, later, "like")
+        return 20
+
+    with monkeypatch.context() as patch:
+        patch.setattr(notifications, "_send", throttled)
+        drain(30)
+    assert board.statistics()["totals"]["tg_sent"] == 0
+    board.vote(guest, second, "dislike")
+    assert drain(19) == []
+    (retry,) = drain(1)
+    assert retry.text == "У вас мэтч! Вашу карточку поддержали."
+    assert drain(9) == []
+    (new,) = drain(1)
+    assert new == retry
+    assert drain(60) == []
+    assert board.statistics()["totals"]["tg_sent"] == 2
+
+
+def test_disabling_notifications_cancels_match_digest(board, team, drain):
+    owner, guest = team
+    state = board.state(owner)
+    board.join_team("", "c", state.team.code, "Третий")
+    for i in range(2):
+        card = board.add_card(owner, f"Тема {i}").cards[-1].id
+        board.vote(guest, card, "like")
+    with board.transaction(write=True) as db:
+        db.execute(
+            update(storage.telegram_profiles)
+            .where(storage.telegram_profiles.c.user_id == state.me.id)
+            .values(enabled=False)
+        )
+    assert drain(30) == []
+    assert board.statistics()["totals"]["tg_sent"] == 0
 
 
 def test_results_follow_latest_decision_and_coalesce_changes(board, team, drain):
@@ -126,8 +257,9 @@ def test_results_follow_latest_decision_and_coalesce_changes(board, team, drain)
     board.vote(guest, card, "like")
     assert drain(14) == []
     messages = drain(1)
-    assert len(messages) == 2 and all("обсуждения" in m.text for m in messages)
-    assert all("1 проблема" in m.text for m in messages)
+    assert len(messages) == 3
+    assert sum(m.chat_id == 101 and "мэтч" in m.text for m in messages) == 1
+    assert sum("обсуждения" in m.text and "1 проблема" in m.text for m in messages) == 2
     assert drain(30) == []
 
 

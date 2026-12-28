@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Heart, Sparkle, X } from 'lucide-react'
-import { claimMatch, type Card, type TeamState } from './api'
+import { claimMatch, type TeamState } from './api'
 import { categories } from './categories'
 import { haptic } from './telegram'
 
@@ -10,7 +10,8 @@ function canShow() {
 
 export function MatchNotice({ state }: { state: TeamState }) {
   const [active, setActive] = useState(canShow)
-  const [match, setMatch] = useState<Card>()
+  const [matchId, setMatchId] = useState<number>()
+  const match = state.cards.find((card) => card.id === matchId)
   const [paused, setPaused] = useState(false)
   const claiming = useRef(false)
   const shown = useRef(new Set<number>())
@@ -41,7 +42,7 @@ export function MatchNotice({ state }: { state: TeamState }) {
       .then((claimed) => {
         if (claimed) {
           shown.current.add(id)
-          setMatch(card)
+          setMatchId(id)
           haptic('match')
         }
       })
@@ -54,10 +55,10 @@ export function MatchNotice({ state }: { state: TeamState }) {
   }, [active, match, state])
 
   useEffect(() => {
-    if (!match || !active || paused) return
-    const timer = window.setTimeout(() => setMatch(undefined), 8000)
+    if (!matchId || !active || paused) return
+    const timer = window.setTimeout(() => setMatchId(undefined), 8000)
     return () => window.clearTimeout(timer)
-  }, [active, match, paused])
+  }, [active, matchId, paused])
 
   return (
     <div role="status" aria-atomic="true">
@@ -83,7 +84,7 @@ export function MatchNotice({ state }: { state: TeamState }) {
             className="icon"
             aria-label="Закрыть уведомление"
             onClick={() => {
-              setMatch(undefined)
+              setMatchId(undefined)
               setPaused(false)
             }}
           >

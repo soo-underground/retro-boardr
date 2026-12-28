@@ -58,9 +58,17 @@ class JoinTeam(Profile, Invitation):
     pass
 
 
+CardText = Annotated[str, Field(min_length=1, max_length=500, pattern=r"^[^\x00]+$")]
+
+
 class NewCard(Command):
-    text: str = Field(min_length=1, max_length=500, pattern=r"^[^\x00]+$")
+    text: CardText
     category: Category = "problem"
+
+
+class EditCard(Command):
+    text: CardText
+    originalText: CardText
 
 
 class Vote(Command):
@@ -204,6 +212,11 @@ ERRORS = {
     ),
     storage.NotLoggedIn: (401, "Сессия истекла. Войдите в команду ещё раз."),
     storage.OwnCard: (403, "Свою карточку оценивать нельзя."),
+    storage.NotAuthor: (403, "Редактировать карточку может только её автор."),
+    storage.CardChanged: (
+        409,
+        "Текст уже изменился. Откройте карточку заново, чтобы увидеть правки.",
+    ),
     storage.Forbidden: (403, "Это действие доступно только создателю команды."),
     storage.UnknownCard: (404, "Карточка не найдена."),
     storage.RoundChanged: (409, "Уже начался другой раунд. Проверьте доску."),
@@ -588,6 +601,17 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         request: Request, payload: NewCard, token: Token, expected: ExpectedRound = None
     ) -> State:
         return store.add_card(token, payload.text, expected, category=payload.category)
+
+    @app.patch("/api/cards/{id}")
+    @limiter.limit(f"{limits.cards_per_minute}/minute", key_func=_member_key)
+    def edit_card(
+        request: Request,
+        id: ResourceId,
+        payload: EditCard,
+        token: Token,
+        expected: ExpectedRound = None,
+    ) -> State:
+        return store.edit_card(token, id, payload.text, payload.originalText, expected)
 
     @app.put("/api/cards/{id}/vote")
     @limiter.limit(f"{limits.votes_per_minute}/minute", key_func=_member_key)

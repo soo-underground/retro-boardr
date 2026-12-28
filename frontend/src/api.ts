@@ -92,6 +92,7 @@ export type Action =
   | { kind: 'discussion' }
   | { kind: 'rounds'; round: number }
   | { kind: 'cards'; text: string; category: Category }
+  | { kind: 'edit'; id: number; text: string; originalText: string }
   | { kind: 'vote'; id: number; vote: Choice }
   | { kind: 'telegram/restore'; teamId: number }
   | { kind: 'telegram/link' }
@@ -101,6 +102,10 @@ export type Action =
 
 export async function request(action?: Action, state?: Snapshot): Promise<Snapshot> {
   if (!action) return json('state', 'GET')
+  if (action.kind === 'edit') {
+    const { id, text, originalText } = action
+    return json('cards/' + id, 'PATCH', { text, originalText }, state)
+  }
   if (action.kind === 'vote') {
     return json('cards/' + action.id + '/vote', 'PUT', { vote: action.vote }, state)
   }
@@ -147,7 +152,7 @@ export async function claimMatch(id: number, state: TeamState): Promise<boolean>
 
 async function json<T>(
   path: string,
-  method: 'GET' | 'PUT' | 'POST',
+  method: 'GET' | 'PUT' | 'POST' | 'PATCH',
   payload?: object,
   state?: Snapshot,
 ): Promise<T> {
@@ -157,7 +162,9 @@ async function json<T>(
   if (state?.team && state.me) {
     headers.set('X-Team-Id', String(state.team.id))
     headers.set('X-User-Id', String(state.me.id))
-    if (path === 'cards' || path === 'discussion') headers.set('X-Round', String(state.team.round))
+    if (path === 'cards' || path === 'discussion' || method === 'PATCH') {
+      headers.set('X-Round', String(state.team.round))
+    }
   }
   const response = await fetch('/api/' + path, {
     method,
