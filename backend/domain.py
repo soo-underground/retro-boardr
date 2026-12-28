@@ -50,9 +50,19 @@ class State(BaseModel):
     telegram: TelegramStatus | None = None
     members: list[Member] = Field(default_factory=list)
     cards: list[Card] = Field(default_factory=list)
+    initialDeckDone: bool = False
     pendingMatchIds: list[int] = Field(default_factory=list)
     ready: bool = False
     meetingNeeded: bool | None = None
+
+    def finished_decks(self) -> set[int]:
+        """A sole author with nothing to rate finishes when the team finishes."""
+        if not self.cards:
+            return set()
+        done = {m.id for m in self.members if m.remaining == 0}
+        if len(done) == len(self.members) and len(done) >= 2:
+            return done
+        return {uid for uid in done if any(c.authorId != uid for c in self.cards)}
 
 
 def snapshot(

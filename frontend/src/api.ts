@@ -77,6 +77,7 @@ export interface Snapshot {
   telegram: { bot: string; linked: boolean; enabled: boolean } | null
   members: Member[]
   cards: Card[]
+  initialDeckDone: boolean
   pendingMatchIds: number[]
   ready: boolean
   meetingNeeded: boolean | null

@@ -102,6 +102,7 @@ users = Table(
     Column("name", String, nullable=False),
     Column("name_key", String, nullable=False),
     Column("device_digest", LargeBinary),
+    Column("initial_deck_done", Boolean, nullable=False, server_default="0"),
     UniqueConstraint("team_id", "name_key"),
     sqlite_autoincrement=True,
 )
@@ -397,10 +398,14 @@ def _state(db: Connection, viewer: Viewer) -> State:
         .mappings()
         .one()
     )
-    members = db.execute(
-        select(users.c.id, users.c.name)
-        .where(users.c.team_id == viewer.team_id)
-        .order_by(users.c.id)
+    members = (
+        db.execute(
+            select(users.c.id, users.c.name, users.c.initial_deck_done)
+            .where(users.c.team_id == viewer.team_id)
+            .order_by(users.c.id)
+        )
+        .mappings()
+        .all()
     )
     scope = _round_cards(viewer, team["round"])
     deck = (
@@ -437,11 +442,14 @@ def _state(db: Connection, viewer: Viewer) -> State:
     state = snapshot(
         Team.model_validate(team),
         viewer.id,
-        [User.model_validate(row) for row in members.mappings()],
+        [User.model_validate(row) for row in members],
         [Card.model_validate(row) for row in deck],
         decisions.tuples(),
         frozenset(unclaimed),
         former_likes={row["id"]: row["former_likes"] for row in deck},
+    )
+    state.initialDeckDone = next(
+        row["initial_deck_done"] for row in members if row["id"] == viewer.id
     )
     if bot := db.info.get("telegram_bot"):
         enabled = db.scalar(
@@ -511,6 +519,23 @@ def _migrate_statistics(db: Connection) -> None:
             )
 
 
+def _remember_finished_decks(db: Connection, state: State) -> None:
+    finished = state.finished_decks()
+    if not finished:
+        return
+    db.execute(
+        update(users)
+        .where(
+            users.c.team_id == state.team.id,
+            users.c.id.in_(finished),
+            users.c.initial_deck_done.is_(False),
+        )
+        .values(initial_deck_done=True)
+    )
+    if state.me.id in finished:
+        state.initialDeckDone = True
+
+
 def _results_after_write(
     db: Connection,
     viewer: Viewer,
@@ -519,6 +544,8 @@ def _results_after_write(
     match_id: int | None = None,
 ) -> State:
     state = _state(db, viewer)
+    if event in ("vote", "remove"):
+        _remember_finished_decks(db, state)
     if _qualifies(db, viewer, state):
         # A new card can reopen voting in a round already counted. Only advancing
         # the round clears this flag, and only the first two milestones are unique.
@@ -697,6 +724,14 @@ class SQLiteBoard:
             _migrate_teams(db)
             _migrate_rounds(db)
             _migrate_categories(db)
+            # Add the flag before older installations rebuild the users table.
+            seed_decks = "initial_deck_done" not in {
+                col["name"] for col in inspect(db).get_columns("users")
+            }
+            if seed_decks:
+                db.exec_driver_sql(
+                    "ALTER TABLE users ADD COLUMN initial_deck_done BOOLEAN NOT NULL DEFAULT 0"
+                )
             if first_install:
                 # Do not announce likes that predate the notification feature.
                 db.execute(
@@ -710,6 +745,12 @@ class SQLiteBoard:
             _migrate_ids(db)
             metadata.create_all(db, tables=profiles)
             _migrate_statistics(db)
+            if seed_decks:
+                existing = select(teams.c.id, teams.c.owner_id).where(
+                    teams.c.owner_id.is_not(None)
+                )
+                for team_id, owner_id in db.execute(existing).all():
+                    _remember_finished_decks(db, _state(db, Viewer(owner_id, team_id)))
             notifications.initialize(db)
 
     def guest(self) -> State:
@@ -881,6 +922,11 @@ class SQLiteBoard:
             )
             if result.rowcount != 1:
                 raise RoundChanged
+            db.execute(
+                update(users)
+                .where(users.c.team_id == viewer.team_id)
+                .values(initial_deck_done=False)
+            )
             # Include any older rounds left by previous versions of this team.
             scope = cards.c.team_id == viewer.team_id
             ids = select(cards.c.id).where(scope)

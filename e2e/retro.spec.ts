@@ -148,7 +148,7 @@ test('демо отправляет только счётчики без имё�
   await page.getByRole('button', { name: 'Попробовать одному' }).click()
   await expect(page.locator('.deck')).toBeVisible()
   await preview(page, 'solo')
-  await playDemo(page, [1], 'keyboard')
+  await playDemo(page, [2], 'keyboard')
   await expect(page.locator('.results h1')).toHaveText('Обсудим вместе')
   await preview(page, 'solo-results')
 
@@ -230,6 +230,7 @@ test('на телефоне из демо можно вернуться к за�
   expect(await page.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true)
   await start.click()
   await expect(page.locator('.deck')).toContainText('1 из 6')
+  await expect(page.locator('.deck .category')).toHaveText('Что было хорошо')
   await checkHeader(page)
   expect(await page.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true)
   await swipeRight(page)
@@ -408,7 +409,7 @@ test('двое участников голосуют и видят одну до
   }
 })
 
-test('одна колода трёх категорий и пересчёт итогов после изменения голоса за идею', async ({
+test('первая колода идёт по категориям, после итогов новые карточки идут по времени добавления', async ({
   page: owner,
   browser,
   baseURL,
@@ -433,9 +434,9 @@ test('одна колода трёх категорий и пересчёт ит
     await member.getByRole('button', { name: 'Сразу к оценке' }).click()
     const deck = member.locator('.deck')
     const cards = [
+      { text: good, title: 'Что было хорошо' },
       { text: problem, title: 'Что мешало' },
       { text: idea, title: 'Что хотим улучшить' },
-      { text: good, title: 'Что было хорошо' },
     ]
     for (const [index, { text, title }] of cards.entries()) {
       await expect(deck).toContainText(`${index + 1} из 3`)
@@ -466,6 +467,26 @@ test('одна колода трёх категорий и пересчёт ит
       await expect(group.getByRole('heading', { level: 2, name: title })).toBeVisible()
       await expect(group.locator('.topic p')).toHaveText([text])
     }
+    await expect(result.locator('.topic p')).toHaveText([problem, idea, good])
+
+    const later = [
+      { category: 'Идея', text: 'Обновлять инструкции при каждом релизе' },
+      { category: 'Мешало', text: 'Инструкции по запуску устарели' },
+      { category: 'Хорошее', text: 'Разобрались с запуском вместе' },
+    ] as const
+    for (const { category, text } of later) {
+      await add.click()
+      await submit(owner, text, category)
+    }
+    await expect(deck).toContainText('4 из 6')
+    await expect(deck.locator('.swipe p')).toHaveText(later[0].text)
+    await member.reload()
+    await member.getByRole('button', { name: 'Сразу к оценке' }).click()
+    for (const { text } of later) {
+      await expect(deck.locator('.swipe p')).toHaveText(text)
+      await deck.getByRole('button', { name: /^Дизлайк/ }).click()
+    }
+    await expect(member.locator('.results .topic p')).toHaveText([problem, idea, good])
   } finally {
     await member.close()
   }

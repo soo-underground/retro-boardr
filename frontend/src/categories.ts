@@ -1,4 +1,12 @@
 import { CloudLightning, Lightbulb, Sun } from 'lucide-react'
+import type { Category } from './api'
+
+// Keep the order of creation within each group. Results use their own order.
+const votingPriority: Record<Category, number> = { good: 0, problem: 1, idea: 2 }
+
+export function firstDeck<T extends { category: Category }>(cards: readonly T[]): T[] {
+  return [...cards].sort((a, b) => votingPriority[a.category] - votingPriority[b.category])
+}
 
 export const categories = {
   problem: {

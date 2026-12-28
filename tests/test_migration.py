@@ -9,6 +9,39 @@ from backend.domain import State
 from backend.storage import NameTaken, SQLiteBoard
 
 
+def test_existing_teams_keep_completed_decks_and_invites_on_upgrade(tmp_path):
+    board = SQLiteBoard(tmp_path / "previous.db")
+    try:
+        board.initialize()
+        team, owner = board.create_team("", "a", "Маяк", "Аня")
+        code = team.team.code
+        _, first = board.join_team("", "b", code, "Макс")
+        _, second = board.join_team("", "c", code, "Саша")
+        card = board.add_card(owner, "Сборка").cards[0]
+        board.vote(first, card.id, "dislike")
+        before = [board.state(t) for t in (owner, first, second)]
+        with board.transaction(write=True) as db:
+            db.exec_driver_sql("ALTER TABLE users DROP COLUMN initial_deck_done")
+        board.engine.dispose()
+        board.initialize()
+        assert [board.state(t) for t in (owner, first, second)] == before
+        assert board.state(first).initialDeckDone
+        assert not board.state(second).initialDeckDone
+        board.vote(second, card.id, "like")
+        assert board.state(owner).initialDeckDone
+        board.add_card(second, "Выделить время", category="idea")
+        board.add_card(second, "Успели", category="good")
+        board.engine.dispose()
+        board.initialize()
+        assert board.state(first).initialDeckDone
+        assert board.state(owner).initialDeckDone
+        newcomer, _ = board.join_team("", "d", code, "Света")
+        assert not newcomer.initialDeckDone
+        assert len(newcomer.cards) == 3
+    finally:
+        board.engine.dispose()
+
+
 def test_upgrade_previous_schema_keeps_existing_votes_and_statistics(tmp_path):
     board = SQLiteBoard(tmp_path / "before-categories.db")
     try:

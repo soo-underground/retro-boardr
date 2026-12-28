@@ -529,6 +529,30 @@ def test_new_members_and_cards_reopen_voting(tmp_path):
         assert [item["likes"] for item in done["cards"]] == [1, 0]
 
 
+def test_initial_deck_is_personal_and_resets_only_in_a_new_round(tmp_path):
+    app = create_app(tmp_path / "test.db")
+    with local_client(app) as owner, local_client(app) as a, local_client(app) as b:
+        code = create_team(owner)["team"]["code"]
+        join(a, code, "А")
+        join(b, code, "Б")
+        first = card(owner, "Сборка")["cards"][0]["id"]
+        second = card(owner, "Стенд")["cards"][1]["id"]
+        assert not vote(a, first, "like")["initialDeckDone"]
+        assert not post(owner, "/api/discussion")["initialDeckDone"]
+        assert not state(b)["initialDeckDone"]
+        done = vote(a, second, "dislike")
+        assert done["initialDeckDone"] and state(a)["initialDeckDone"]
+        assert not state(owner)["initialDeckDone"]
+
+        post(owner, "/api/cards", text="Автоматизировать", category="idea")
+        post(owner, "/api/cards", text="Быстрый релиз", category="good")
+        assert vote(a, first, "dislike")["initialDeckDone"]
+        assert not state(b)["initialDeckDone"]
+        assert not state(owner)["initialDeckDone"]
+        post(owner, "/api/rounds", round=1)
+        assert not state(a)["initialDeckDone"]
+
+
 def test_votes_and_members_survive_logout_and_restart(tmp_path):
     db = tmp_path / "test.db"
     app = create_app(db)
@@ -545,6 +569,7 @@ def test_votes_and_members_survive_logout_and_restart(tmp_path):
         client.cookies.update(device)
         restored = join(client, code, " макс ")
         assert restored["me"]["id"] == user["id"]
+        assert restored["initialDeckDone"]
         assert restored["ready"] and len(restored["members"]) == 2
         assert restored["cards"] == [{**issue, "vote": "like", "likes": 1}]
 

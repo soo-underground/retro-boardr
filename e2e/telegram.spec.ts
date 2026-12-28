@@ -109,7 +109,7 @@ test('прямой запуск демо учитывает прохождени
   })
   await openMiniApp(page, 'demo')
   await expect(page.getByText('Демо · Команда «Маяк»')).toBeVisible()
-  await playDemo(page, [3])
+  await playDemo(page, [1])
   await expect(page.locator('.results h1')).toHaveText('Ретро сегодня не нужно')
   await expect(page.getByRole('heading', { level: 2, name: 'Что было хорошо' })).toBeVisible()
   await expect.poll(() => events).toEqual(['tg_open', 'demo_started', 'demo_finished'])

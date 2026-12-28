@@ -11,7 +11,7 @@ import {
 } from 'lucide-react'
 import '@fontsource-variable/onest'
 import { categoryOrder, recordPageEvent, type Category, type TeamState } from './api'
-import { categories } from './categories'
+import { categories, firstDeck } from './categories'
 import { mini, ready } from './telegram'
 import { SoloDemo } from './SoloDemo'
 import { Participants, TeamWelcome } from './Participants'
@@ -195,7 +195,8 @@ function Waiting({ state, compose }: { state: TeamState; compose: () => void }) 
 function Workspace({ state, busy, send }: Controls & { state: TeamState }) {
   const mine = state.cards.filter((c) => c.authorId === state.me.id)
   const others = state.cards.filter((c) => c.authorId !== state.me.id)
-  const pending = others.filter((c) => !c.vote)
+  const unrated = others.filter((c) => !c.vote)
+  const pending = state.initialDeckDone ? unrated : firstDeck(unrated)
   const fromReminder = mini?.teamId === state.team.id && pending.length > 0
   const [composing, setComposing] = useState(!fromReminder && mine.length === 0 && !state.ready)
   const [draft, setDraft] = useState('')

@@ -1,17 +1,18 @@
 import { useEffect, useLayoutEffect, useState } from 'react'
 import { ArrowLeft, ArrowRight, RotateCcw, UsersRound } from 'lucide-react'
 import { recordPageEvent, type Card, type Choice } from './api'
+import { firstDeck } from './categories'
 import { Deck } from './Deck'
 import { Results } from './Results'
 
-const examples: Pick<Card, 'id' | 'category' | 'text'>[] = [
+const examples = firstDeck<Pick<Card, 'id' | 'category' | 'text'>>([
   { id: 1, category: 'problem', text: 'Работу с Волтом усложняют по кд.' },
   { id: 2, category: 'problem', text: 'В Волте всё слишком открыто. Копируй — не хочу.' },
   { id: 3, category: 'good', text: 'В пятницу прод не чинили. Успели в четверг.' },
   { id: 4, category: 'problem', text: 'На ревью закидывают 10к строк слопа.' },
   { id: 5, category: 'problem', text: 'Никто не ревьюит мои 10к строк слопа.' },
   { id: 6, category: 'idea', text: 'Давайте разбивать большие PR. Для начала на два по 5к строк.' },
-]
+])
 
 type Props = {
   onExit: () => void
