@@ -1,0 +1,1008 @@
+/* Home and team invitation */
+body:has(.concept) {
+  background-image: radial-gradient(light-dark(#e2dfee, #2d293f) 0.8px, transparent 0.95px);
+  background-size: 22px 22px;
+}
+.entry-header .nav,
+.concept.front {
+  max-width: 1392px;
+  padding-inline: clamp(28px, 5.25vw, 76px);
+}
+.entry-header .menu .help {
+  width: 36px;
+  min-height: 36px;
+  border-radius: 50%;
+}
+.entry-header .help:hover {
+  background: var(--pale);
+}
+.entry-header .help span {
+  display: none;
+}
+.entry-header .help svg {
+  width: 21px;
+  height: 21px;
+}
+.account-link {
+  min-height: 40px;
+  padding-inline: 12px;
+  letter-spacing: -0.02em;
+}
+.account-link:hover {
+  color: var(--violet);
+}
+.concept {
+  max-width: 1232px;
+  min-height: calc(100svh - 77px - var(--inset-top, 0px) - var(--inset-bottom, 0px));
+  margin: auto;
+  padding: clamp(32px, 5vh, 76px) 40px clamp(36px, 6vh, 82px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(386px, 36vw, 446px);
+  gap: clamp(48px, 7vw, 100px);
+  align-items: center;
+}
+.front {
+  padding-block: 50px max(50px, 7vh + 30px);
+  grid-template-columns: minmax(0, 0.965fr) minmax(0, 1.035fr);
+  gap: clamp(38px, 5vw, 78px);
+}
+.pitch {
+  container-type: inline-size;
+  width: 100%;
+  min-width: 0;
+}
+.pitch h1 {
+  font-size: min(9.14cqi, 56px);
+  font-weight: 780;
+  letter-spacing: -0.05em;
+  line-height: 1.085;
+}
+.front .pitch h1 {
+  font-size: min(9.27cqi, 55px);
+  letter-spacing: -0.052em;
+}
+.pitch h1 span {
+  display: block;
+  position: relative;
+  width: fit-content;
+  white-space: nowrap;
+  color: var(--violet);
+}
+.pitch h1 span::after {
+  content: '';
+  position: absolute;
+  left: 1%;
+  right: -1%;
+  top: 103%;
+  height: 0.22em;
+  border-top: 0.076em solid light-dark(#ff916c, #ffa988);
+  border-radius: 50%;
+  transform: rotate(-1.35deg);
+}
+.pitch p {
+  margin-top: 28px;
+  font-size: clamp(16px, 3.06cqi, 19px);
+  color: var(--subtle);
+  text-wrap: balance;
+  line-height: 1.45;
+  max-width: 26.5em;
+}
+.front .pitch p {
+  margin-top: 32px;
+  font-size: clamp(16px, 3.55cqi, 20px);
+  line-height: 1.48;
+}
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  margin-top: 26px;
+}
+.front .actions {
+  display: grid;
+  justify-content: start;
+  grid-template-columns: max-content max-content;
+  gap: 11px 14px;
+  margin-top: 34px;
+}
+.actions small {
+  font-size: 14px;
+  letter-spacing: -0.01em;
+}
+.front .actions small {
+  grid-area: 2 / 1;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 450;
+}
+.actions .try,
+.actions .make-team {
+  font-size: 16px;
+  padding-inline: 23px;
+  min-height: 54px;
+  border-radius: 16px;
+}
+.try.primary {
+  box-shadow: 0 6px 15px #6743e72b, inset 0 -2px 0 #4624bc44;
+}
+.try.primary:hover:not(:disabled) {
+  box-shadow: 0 7px 19px #6743e745;
+}
+.actions .secondary {
+  background: var(--surface);
+  border: 1.5px solid light-dark(#cec0ff, #564489);
+}
+.actions .secondary:hover {
+  background: var(--pale);
+}
+.actions .make-team {
+  border-color: light-dark(#d5c9fa, #574782);
+  box-shadow: 0 2px 3px #37195506;
+}
+.actions .make-team:hover {
+  border-color: var(--violet);
+}
+.make-team svg {
+  display: none;
+}
+
+/* The same screenshots sit below the pitch on an invitation. */
+.stage-art {
+  position: relative;
+  isolation: isolate;
+}
+.stage-art::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: -25% -7%;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse at 42% 31%, light-dark(#ddd2ff94, #442d8066), transparent 58%),
+    radial-gradient(ellipse at 67% 71%, light-dark(#a6eada60, #12615940), transparent 53%);
+  filter: blur(16px);
+}
+.screens {
+  width: 100%;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: clamp(25px, 2.7vw, 39px);
+}
+.pitch .screens {
+  margin-top: 42px;
+  gap: 21px;
+}
+.screens img {
+  display: var(--light-shot, block);
+  width: 100%;
+  height: auto;
+  border-radius: 19px;
+  box-shadow:
+    0 7px 23px light-dark(#35255a10, #0002),
+    0 1px 3px light-dark(#392b7310, #07031138);
+}
+.screens img + img {
+  display: var(--dark-shot, none);
+}
+:root[data-theme='dark'] .screens {
+  --light-shot: none;
+  --dark-shot: block;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) .screens {
+    --light-shot: none;
+    --dark-shot: block;
+  }
+}
+.front .screens img {
+  border-radius: 21px;
+  box-shadow:
+    0 16px 31px -10px light-dark(#32137f21, #07051580),
+    0 3px 7px light-dark(#3828660a, #07031045);
+}
+.love-note {
+  width: min(73%, 368px);
+  position: relative;
+  transform: rotate(-1.7deg);
+}
+.front .love-note {
+  width: min(73%, 434px);
+  transform: rotate(-3.1deg);
+}
+.front .love-note img {
+  border-radius: 23px;
+}
+/* Cover the notification close icon in the static example. */
+.love-note::after {
+  content: '';
+  position: absolute;
+  top: 13%;
+  right: 4%;
+  width: 8%;
+  height: 26%;
+  background: light-dark(#f4fff9, #1d312f);
+  border-radius: 80%;
+}
+.rays {
+  color: light-dark(#8866eb, #b59dff);
+  width: 9%;
+  position: absolute;
+  top: -9%;
+  left: -10%;
+  transform: rotate(-5deg);
+}
+.front .rays {
+  width: 10%;
+  top: -10%;
+  left: -11%;
+}
+.sparks {
+  display: none;
+}
+.front .sparks {
+  position: absolute;
+  right: 4%;
+  top: 5%;
+  width: 9%;
+  display: block;
+  color: light-dark(#9171f6, #ab8dff);
+  transform: rotate(12deg);
+}
+.outcomes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  place-items: center;
+  width: 100%;
+  gap: 20px;
+  position: relative;
+}
+.front .outcomes {
+  gap: 3.3%;
+}
+.front .meeting-shot {
+  transform: translateY(-2px) rotate(2.4deg);
+}
+.front .time-shot {
+  transform: translateY(3px) rotate(-2.2deg);
+}
+.either {
+  z-index: 1;
+  position: absolute;
+  font-size: 13px;
+  font-weight: 630;
+  line-height: 1;
+  color: var(--subtle);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  padding: 8px 10px 9px;
+  box-shadow: 0 2px 6px #2414520e;
+}
+.front .either {
+  font-size: 14px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0 0 2px;
+  box-shadow: 0 3px 9px #24145210;
+}
+
+/* The invitation uses the same team form as the sign-in and create dialogs. */
+body:has(.entry-modal[open]) {
+  overflow: hidden;
+}
+dialog.entry-modal {
+  width: min(418px, calc(100% - 32px));
+  border-radius: 28px;
+  max-height: calc(100dvh - 26px);
+  scrollbar-width: thin;
+}
+.entry-modal .team-panel {
+  padding: 28px 30px 26px;
+}
+.team-panel.panel {
+  width: 100%;
+  padding: 30px 34px 20px;
+  border-radius: 30px;
+  box-shadow: 0 20px 60px light-dark(#402d7c10, #09081c50), 0 3px 4px #25185f05;
+}
+.panel-title {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 5px;
+  margin-bottom: 22px;
+}
+.panel-title img {
+  width: 115px;
+  height: auto;
+  margin-bottom: 10px;
+}
+.panel-title span {
+  font-size: 15px;
+  color: var(--subtle);
+  font-weight: 400;
+  letter-spacing: normal;
+}
+.panel-title h2,
+.panel-title .invite-team {
+  font-weight: 720;
+  letter-spacing: -0.044em;
+  font-size: 32px;
+  line-height: 1.18;
+  overflow-wrap: anywhere;
+}
+.entry-modal .panel-title {
+  gap: 12px;
+  margin-bottom: 24px;
+}
+.entry-modal .panel-title img {
+  width: 107px;
+  margin: 0;
+}
+.entry-modal .panel-title h2 {
+  font-size: 26px;
+  outline: none;
+}
+.entry-modal .return {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+}
+.team-panel p {
+  margin-bottom: 18px;
+  font-size: 15px;
+  text-align: center;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+.team-panel .entry-error {
+  display: block;
+  margin: 12px 0;
+  padding: 10px 12px;
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--red);
+  background: var(--negative);
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+.team-panel .tg-login {
+  width: 100%;
+  border-radius: 14px;
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+  align-items: center;
+  min-height: 48px;
+  color: light-dark(#166fa3, #83d4ff);
+  background: light-dark(#edf7ff, #19344b);
+  text-decoration: none;
+  font-size: 15px;
+  font-weight: 620;
+}
+.tg-login svg {
+  color: light-dark(#2095d8, #70c7fa);
+}
+.team-panel .tg-login:hover:not(:disabled) {
+  background: light-dark(#ddf0ff, #234562);
+}
+.tg-login ~ small {
+  margin-top: 8px;
+  overflow-wrap: anywhere;
+}
+.entry-modal .by-code + .subtle,
+.tg-login ~ .subtle {
+  width: 100%;
+  min-height: 40px;
+  font-size: 14px;
+}
+.inline-profile {
+  margin-top: 4px;
+}
+.inline-profile .tg-login {
+  width: auto;
+  min-height: 36px;
+  font-size: 13px;
+  background: none;
+  gap: 7px;
+}
+.inline-profile .tg-login:hover:not(:disabled) {
+  background: none;
+  text-decoration: underline;
+}
+.inline-profile .tg-login svg {
+  width: 16px;
+  height: 16px;
+}
+.inline-profile .web-account {
+  margin-top: 14px;
+}
+.division {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 14px 0 16px;
+  font-size: 13px;
+  color: var(--soft);
+}
+.division::before,
+.division::after {
+  content: '';
+  flex: 1;
+  background: var(--line);
+  height: 1px;
+}
+.team-panel label {
+  font-size: 14px;
+  display: block;
+  font-weight: 580;
+  margin-bottom: 7px;
+}
+.team-panel .field + label {
+  margin-top: 16px;
+}
+.team-panel .field input {
+  border-radius: 13px;
+}
+.team-panel .primary {
+  width: 100%;
+}
+.team-panel .submit-team {
+  margin-top: 22px;
+  font-size: 16px;
+}
+.team-panel .submit-team:disabled {
+  color: light-dark(#705ea4, #b0a2dd);
+  background: light-dark(#eae5fb, #3a3159);
+}
+.entry-modal .by-code {
+  width: 100%;
+  margin-top: 12px;
+  min-height: 48px;
+}
+.entry-modal .submit-team,
+.team-panel .transfer .primary {
+  margin-top: 14px;
+}
+.team-panel > .telegram-entry:not(.transfer) {
+  margin-bottom: 16px;
+}
+.team-panel > .transfer {
+  border-top: 1px solid var(--line);
+  margin-top: 14px;
+}
+.other-ways {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 0 6px;
+  margin: 16px 0 -10px;
+}
+.invited .other-ways {
+  justify-content: space-between;
+  margin: 10px 0 0;
+}
+.other-ways a,
+.other-ways button {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 13.5px;
+  font-weight: 510;
+  min-height: 38px;
+  color: var(--subtle);
+  text-decoration: none;
+}
+.other-ways a:hover {
+  color: var(--violet);
+}
+.team-panel a:focus-visible {
+  outline: 3px solid #aa92ff;
+  outline-offset: 3px;
+}
+
+@media (min-width: 901px) and (max-height: 799px) {
+  .concept.invited {
+    padding-block: 26px;
+  }
+  .invited .pitch h1 {
+    font-size: min(9.14cqi, 50px);
+  }
+  .invited .pitch p {
+    margin-top: 24px;
+    font-size: 17px;
+  }
+  .invited .actions {
+    margin-top: 20px;
+  }
+  .pitch .screens {
+    gap: 18px;
+    margin-top: 32px;
+  }
+  .pitch .love-note {
+    width: min(76%, 365px);
+  }
+  .team-panel.panel {
+    padding-block: 24px 14px;
+  }
+}
+@media (max-width: 1140px) {
+  .invited .actions {
+    gap: 14px;
+  }
+  .invited .actions small {
+    font-size: 13px;
+    text-wrap: balance;
+  }
+}
+@media (min-width: 901px) and (max-width: 1140px) {
+  .entry-header .nav,
+  .concept.front {
+    padding-inline: 3.5vw;
+  }
+  .front {
+    gap: 3.6vw;
+  }
+  .front .actions {
+    column-gap: 10px;
+  }
+  .actions .try,
+  .actions .make-team {
+    font-size: 15px;
+    padding-inline: 16px;
+    min-height: 50px;
+    border-radius: 14px;
+  }
+  .front .screens img {
+    border-radius: 16px;
+  }
+  .front .love-note img {
+    border-radius: 18px;
+  }
+  .front .either {
+    font-size: 12px;
+    width: 36px;
+    height: 36px;
+  }
+  .concept.invited {
+    padding-inline: 28px;
+    gap: 38px;
+    grid-template-columns: minmax(0, 1fr) 378px;
+  }
+  .team-panel.panel {
+    padding-inline: 24px;
+  }
+}
+@media (min-width: 901px) and (max-width: 980px) {
+  .concept.invited {
+    padding-inline: 22px;
+    gap: 26px;
+    grid-template-columns: minmax(0, 1fr) 350px;
+  }
+  .team-panel.panel {
+    padding-inline: 20px;
+  }
+  .pitch .outcomes {
+    gap: 16px;
+  }
+  .pitch .either {
+    font-size: 12px;
+    padding: 7px 8px;
+  }
+  .front .actions button {
+    padding-inline: 13px;
+    font-size: 14px;
+  }
+}
+@media (max-width: 900px) {
+  .entry-header .nav {
+    padding-inline: 24px;
+  }
+  .concept {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+    gap: 46px;
+  }
+  .concept.invited {
+    align-content: start;
+    max-width: 654px;
+    padding: 42px 28px 56px;
+  }
+  .concept.front {
+    align-content: center;
+    gap: 58px;
+    padding: 48px 26px 56px;
+  }
+  .pitch {
+    text-align: center;
+  }
+  .pitch h1 span,
+  .pitch p {
+    margin-inline: auto;
+  }
+  .front .pitch {
+    max-width: 580px;
+  }
+  .front .pitch p {
+    margin-top: 24px;
+    font-size: 18px;
+  }
+  .invited .actions,
+  .front .actions {
+    justify-content: center;
+    margin-top: 26px;
+  }
+  .stage-art {
+    width: 100%;
+    max-width: 594px;
+  }
+  .stage-art::before {
+    inset: -14% -3% -5%;
+  }
+  .front .screens {
+    gap: 30px;
+  }
+  .front .love-note {
+    width: min(70%, 397px);
+  }
+  .front .screens img {
+    border-radius: 18px;
+  }
+  .front .love-note img {
+    border-radius: 20px;
+  }
+  .front .either {
+    font-size: 13px;
+    width: 40px;
+    height: 40px;
+  }
+  .pitch .screens {
+    margin-top: 28px;
+  }
+  .team-panel.panel {
+    grid-row: 1;
+    max-width: 450px;
+    padding-inline: 30px;
+  }
+  .invited .other-profiles {
+    margin-top: 8px;
+    padding-top: 8px;
+  }
+}
+@media (min-width: 571px) and (max-width: 900px) and (max-height: 830px) {
+  .concept.front {
+    padding-block: 26px 30px;
+    gap: 32px;
+  }
+  .front .pitch h1 {
+    font-size: min(9.27cqi, 46px);
+  }
+  .front .pitch p {
+    font-size: 17px;
+  }
+  .front .actions {
+    margin-top: 20px;
+  }
+}
+@media (min-width: 571px) and (max-width: 900px) and (max-height: 970px) {
+  .concept.invited {
+    padding-top: 24px;
+    gap: 30px;
+  }
+  .invited .pitch h1 {
+    font-size: 42px;
+  }
+  .invited .pitch p {
+    font-size: 16px;
+    margin-top: 22px;
+  }
+  .invited .actions {
+    margin-top: 20px;
+  }
+  .team-panel.panel {
+    padding: 22px 26px 12px;
+  }
+  .panel-title {
+    margin-bottom: 18px;
+  }
+  .panel-title img {
+    width: 90px;
+  }
+}
+@media (max-width: 570px) {
+  .entry-header .nav {
+    padding-inline: 16px;
+  }
+  .account-link {
+    font-size: 14px;
+    padding-inline: 10px;
+  }
+  .concept {
+    min-height: calc(100svh - 65px - var(--inset-top, 0px) - var(--inset-bottom, 0px));
+  }
+  .concept.front {
+    padding: 30px 16px 13px;
+    gap: 22px;
+  }
+  .concept.invited {
+    padding: 18px 16px 38px;
+    gap: 30px;
+  }
+  .front .pitch h1 {
+    font-size: min(9.25cqi, 44px);
+  }
+  .invited .pitch h1 {
+    font-size: min(9.15cqi, 43px);
+  }
+  .front .pitch p,
+  .invited .pitch p {
+    margin-top: 21px;
+    font-size: 16px;
+    line-height: 1.4;
+  }
+  .front .actions {
+    grid-template-columns: minmax(0, 320px);
+    margin-top: 19px;
+    gap: 6px;
+  }
+  .invited .actions {
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 21px;
+  }
+  .actions .try {
+    min-height: 50px;
+    border-radius: 14px;
+  }
+  .invited .try {
+    width: min(100%, 320px);
+    min-height: 48px;
+  }
+  .make-team svg {
+    display: inline;
+  }
+  .actions .make-team {
+    font-size: 15px;
+    border: none;
+    background: none;
+    box-shadow: none;
+    min-height: 40px;
+    border-radius: 12px;
+  }
+  .stage-art {
+    max-width: 388px;
+  }
+  .stage-art::before {
+    inset: -9% 0 0;
+    filter: blur(9px);
+  }
+  .front .screens {
+    gap: 16px;
+  }
+  .pitch .screens {
+    margin: 32px auto 0;
+    gap: 17px;
+    max-width: 386px;
+  }
+  .front .love-note {
+    width: 90%;
+    align-self: flex-end;
+    margin-right: 2%;
+    transform: rotate(-2.1deg);
+  }
+  .pitch .love-note {
+    width: min(92%, 342px);
+    align-self: flex-end;
+    margin-right: 1%;
+  }
+  .front .screens img {
+    box-shadow: 0 6px 21px light-dark(#38286617, #0703154d);
+  }
+  .pitch .screens img {
+    border-radius: 17px;
+  }
+  .front .rays {
+    width: 8%;
+    top: -7%;
+    left: -9%;
+  }
+  .front .sparks {
+    right: 3.5%;
+    top: 4%;
+    width: 7.5%;
+  }
+  .screens .outcomes {
+    display: flex;
+    flex-direction: column;
+    gap: 22px;
+  }
+  .meeting-shot,
+  .time-shot {
+    width: min(85%, 300px);
+  }
+  .meeting-shot {
+    align-self: flex-start;
+  }
+  .time-shot {
+    align-self: flex-end;
+  }
+  .front .meeting-shot,
+  .front .time-shot {
+    width: min(82%, 306px);
+  }
+  .front .meeting-shot {
+    transform: rotate(1.6deg);
+  }
+  .front .time-shot {
+    transform: rotate(-1.6deg);
+  }
+  .either {
+    top: 50%;
+    transform: translateY(-50%);
+    padding: 7px 11px;
+  }
+  .front .either {
+    height: 34px;
+    border-radius: 18px;
+  }
+  .team-panel.panel {
+    padding: 24px 21px 14px;
+    border-radius: 24px;
+  }
+  .invited .submit-team {
+    margin-top: 18px;
+  }
+  .panel-title {
+    margin-bottom: 18px;
+    gap: 4px;
+  }
+  .panel-title img {
+    width: 94px;
+    margin-bottom: 6px;
+  }
+  .panel-title span {
+    font-size: 14px;
+  }
+  .panel-title .invite-team {
+    font-size: 28px;
+  }
+  .other-ways a,
+  .other-ways button {
+    font-size: 13px;
+  }
+  .entry-modal .team-panel {
+    padding: 24px 23px;
+  }
+  .entry-modal .panel-title h2 {
+    font-size: 24px;
+  }
+}
+@media (max-width: 370px) {
+  .entry-header .nav {
+    padding-inline: 11px;
+  }
+  .account-link {
+    font-size: 13px;
+    padding-inline: 7px;
+  }
+  .concept.front {
+    padding: 30px 12px;
+    gap: 26px;
+  }
+  .concept.invited {
+    padding-inline: 12px;
+  }
+  .front .pitch p,
+  .invited .pitch p {
+    font-size: 15px;
+  }
+  .entry-modal .team-panel {
+    padding: 22px 18px;
+  }
+  .team-panel.panel {
+    padding-inline: 15px;
+  }
+  .other-ways a,
+  .other-ways button {
+    font-size: 12px;
+  }
+}
+@media (min-width: 571px) and (max-width: 900px) and (max-height: 870px),
+  (max-width: 570px) and (max-height: 815px) {
+  .concept.invited {
+    padding-top: 14px;
+    gap: 24px;
+  }
+  .team-panel.panel {
+    padding-block: 18px 10px;
+  }
+  .invited .panel-title {
+    display: grid;
+    grid-template-columns: auto auto;
+    gap: 2px 12px;
+    margin-bottom: 16px;
+    text-align: left;
+  }
+  .invited .panel-title img {
+    width: 77px;
+    grid-row: span 2;
+    margin: 0;
+  }
+  .invited .panel-title span {
+    font-size: 14px;
+  }
+  .invited .panel-title .invite-team {
+    font-size: 25px;
+  }
+  .invited .division {
+    margin: 10px 0;
+  }
+  .invited .other-ways {
+    margin-top: 6px;
+  }
+  .invited .submit-team {
+    margin-top: 14px;
+  }
+  .invited .actions {
+    margin-top: 15px;
+  }
+  .invited .pitch p {
+    font-size: 15px;
+    margin-top: 18px;
+    line-height: 1.35;
+  }
+}
+@media (max-width: 900px) and (max-height: 690px) {
+  .concept.invited {
+    padding-top: 12px;
+    gap: 20px;
+  }
+  .invited .panel-title {
+    gap: 1px 9px;
+    margin-bottom: 12px;
+  }
+  .invited .panel-title span {
+    font-size: 13px;
+  }
+  .invited .panel-title img {
+    width: 65px;
+  }
+  .invited .panel-title .invite-team {
+    font-size: 23px;
+  }
+  .invited .tg-login,
+  .invited .submit-team,
+  .invited .team-panel .field input,
+  .invited .actions .try {
+    height: 44px;
+    min-height: 44px;
+  }
+  .invited .field svg {
+    top: 13px;
+  }
+  .invited .team-panel label {
+    margin-bottom: 5px;
+  }
+  .invited .other-ways a,
+  .invited .other-ways button {
+    min-height: 34px;
+  }
+  .invited .pitch h1 {
+    font-size: min(9.15cqi, 31px);
+  }
+  .invited .pitch p {
+    font-size: 14.5px;
+    margin-top: 15px;
+  }
+  .team-panel.panel {
+    padding-block: 14px 8px;
+  }
+}

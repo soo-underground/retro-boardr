@@ -1,12 +1,13 @@
-import { useEffect, useLayoutEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
+  ArrowLeft,
   ArrowRight,
-  CirclePlay,
+  ArrowUpRight,
   Flame,
   KeyRound,
-  Send,
   UserRound,
   UsersRound,
+  X,
 } from 'lucide-react'
 import { SoloDemo } from './SoloDemo'
 import { invitation, recordPageEvent, type Snapshot } from './api'
@@ -47,61 +48,48 @@ function Screenshots() {
   const time = 'Созвон можно пропустить. Лайки собрали только хорошие. Человеко-часы спасены!'
   return (
     <div className="screens">
-      <div className="screen-match">
-        <img loading="lazy" src={matchLight} width="772" height="204" alt={match} />
-        <img loading="lazy" src={matchDark} width="772" height="204" alt={match} />
+      <div className="screen-match love-note">
+        <svg className="rays" viewBox="0 0 42 46" fill="none" aria-hidden="true">
+          <path d="M37 18 Q33 10 32 4 M26 26 Q19 21 9 14 M23 38 Q12 37 4 39" stroke="currentColor" strokeWidth="3.6" strokeLinecap="round"/>
+        </svg>
+        <img src={matchLight} width="772" height="204" alt={match} />
+        <img src={matchDark} width="772" height="204" alt={match} />
       </div>
-      <div>
-        <img loading="lazy" src={meetingLight} width="608" height="316" alt={meeting} />
-        <img loading="lazy" src={meetingDark} width="608" height="316" alt={meeting} />
-      </div>
-      <div>
-        <img loading="lazy" src={timeLight} width="608" height="316" alt={time} />
-        <img loading="lazy" src={timeDark} width="608" height="316" alt={time} />
+      <svg className="sparks" viewBox="0 0 62 68" fill="none" aria-hidden="true">
+        <path d="M37 6Q39 23 53 24Q39 26 37 43Q35 26 21 24Q35 23 37 6Z" fill="currentColor" />
+        <path d="M13 36Q14 46 23 47Q14 48 13 58Q12 48 3 47Q12 46 13 36Z" fill="#ff9a76"/>
+      </svg>
+      <div className="outcomes">
+        <div className="meeting-shot">
+          <img src={meetingLight} width="608" height="316" alt={meeting} />
+          <img src={meetingDark} width="608" height="316" alt={meeting} />
+        </div>
+        <span className="either">или</span>
+        <div className="time-shot">
+          <img src={timeLight} width="608" height="316" alt={time} />
+          <img src={timeDark} width="608" height="316" alt={time} />
+        </div>
       </div>
     </div>
   )
 }
 
-function Intro({ onTry, busy, invited }: { onTry: () => void; busy: boolean; invited: boolean }) {
-  return (
-    <section className="intro" aria-labelledby="headline">
-      <h1 id="headline">
-        Ретро уже идёт. <span>А созвон точно нужен?</span>
-      </h1>
-      <p className="intro-lead">
-        Собирайте темы в течение спринта, свайпайте карточки коллег и встречайтесь, только когда есть что обсудить.
-      </p>
-      <Screenshots />
-      <section className="try-demo" aria-labelledby="demo-title">
-        <div>
-          <h2 id="demo-title">
-            <Flame size={21} aria-hidden="true" /> Почти как Tinder
-          </h2>
-          <p>Только здесь вы узнаёте, что вас с&nbsp;коллегами бесит одно и то же.</p>
-        </div>
-        <div className="demo-action">
-          <button type="button" className={invited ? 'secondary' : 'primary'} onClick={onTry} disabled={busy}>
-            <CirclePlay size={21} /> Попробовать одному
-          </button>
-          <small>{invited ? '6 примеров · без вступления в команду' : '6 карточек · без регистрации'}</small>
-        </div>
-      </section>
-    </section>
-  )
-}
+export type EntryMode = 'login' | 'code' | 'create' | null
 
 type Props = Controls & {
   invite: string
+  demo: boolean
   onDemoChange: (active: boolean) => void
+  mode: EntryMode
+  onModeChange: (mode: EntryMode) => void
   dismiss: () => void
   clearError: () => void
+  error: string
   state: Snapshot
-  focusTeam?: boolean
 }
 
 export function TeamEntry({
-  send, busy, invite, dismiss, clearError, state, focusTeam, onDemoChange,
+  send, busy, invite, dismiss, clearError, error, state, demo, onDemoChange, mode, onModeChange,
 }: Props) {
   const currentTeam = state.team?.name
   const sameTeam = !!invite && invite === state.team?.code
@@ -109,10 +97,14 @@ export function TeamEntry({
   const [invitedTeam, setInvitedTeam] = useState('')
   const [previewError, setPreviewError] = useState('')
   const [attempt, setAttempt] = useState(0)
+  // Opening a dialog or returning from the demo is still the same landing visit.
+  const counted = useRef(false)
   useEffect(() => {
+    if (demo || counted.current) return
+    counted.current = true
     if (!invite) recordPageEvent('landing')
     else if (!mini) recordPageEvent('web_invites')
-  }, [invite])
+  }, [demo, invite])
 
   useEffect(() => {
     if (!invite || sameTeam) return
@@ -125,23 +117,34 @@ export function TeamEntry({
     )
     return () => { active = false }
   }, [invite, sameTeam, attempt])
-  const [screen, setScreen] = useState<'home' | 'demo' | 'newTeam'>(focusTeam ? 'newTeam' : 'home')
-  const [create, setCreate] = useState(!invite)
+  const dialog = useRef<HTMLDialogElement>(null)
   const web = useWebLogin()
   const [typedName, setName] = useState<string>()
   const name = typedName ?? web.account?.name ?? mini?.name ?? ''
   const [teamName, setTeamName] = useState('')
   const [code, setCode] = useState('')
   const [profiles, setProfiles] = useState(false)
+  const create = mode === 'create'
   const canEnter = !web.pending && !web.expired && name.trim()
     && (create ? teamName.trim() : invite ? invitedTeam : code.trim())
-  const tabs = ['Создать команду', 'Войти в команду']
+  const blocked = busy || web.pending
+
   useLayoutEffect(() => {
-    if (screen === 'home') window.scrollTo(0, 0)
-    if (screen !== 'demo') return
-    onDemoChange(true)
-    return () => onDemoChange(false)
-  }, [screen, onDemoChange])
+    const node = dialog.current
+    if (!mode || !node) return
+    if (!node.open) node.showModal()
+    node.scrollTop = 0
+    node.querySelector<HTMLElement>('#team, #code, .tg-login, .by-code')?.focus({ preventScroll: true })
+  }, [mode])
+  useLayoutEffect(() => {
+    if (!demo) window.scrollTo(0, 0)
+  }, [demo])
+
+  function changeMode(next: EntryMode) {
+    if (web.pending || web.error) web.cancel()
+    clearError()
+    onModeChange(next)
+  }
 
   async function enterTeam() {
     if (!canEnter) return
@@ -151,229 +154,203 @@ export function TeamEntry({
         ? { kind: 'teams', teamName: teamName.trim(), ...profile }
         : { kind: 'join', code: invite || code.trim(), ...profile },
     )
-    if (entered && invite) dismiss()
+    if (entered) {
+      onDemoChange(false)
+      if (invite) dismiss()
+    }
   }
 
-  if (screen === 'demo') {
-    return (
-      <SoloDemo
-        onExit={() => setScreen('home')}
-        invited={!!invite}
-        onCreate={invite ? undefined : () => {
-          setCreate(true)
-          setScreen('newTeam')
-        }}
-      />
-    )
-  }
-
+  const destination = invite || (mode === 'code' ? code : '')
   const telegramUrl = !mini && (!invite || invitedTeam || sameTeam)
-    ? telegramInvitation(invite || (create ? '' : code), state.telegram?.bot)
+    ? telegramInvitation(destination, state.telegram?.bot)
     : undefined
-  const telegramOption = telegramUrl && state.telegram?.webLogin && !embedded && !sameTeam ? (
+  const webLogin = telegramUrl && state.telegram?.webLogin && !embedded && !sameTeam ? (
     <WebLoginOption
       login={web} send={send} busy={busy} dismiss={dismiss} clearError={clearError}
-      code={invite || (create ? '' : code)} invited={!!invite} miniUrl={telegramUrl}
+      code={destination} invited={!!invite}
     />
-  ) : telegramUrl && (
-    <div className="telegram-option">
-      <a href={telegramUrl} rel="noreferrer" aria-describedby="telegram-benefits">
-        <Send size={19} aria-hidden="true" /> Открыть в Telegram
-      </a>
-      <small id="telegram-benefits">
-        {invite
-          ? 'В Telegram откроется приглашение в эту же команду.'
-          : state.telegram
-            ? 'Ваши команды сохранятся в профиле. Уведомления — по желанию.'
-            : 'Откройте ретро прямо в приложении Telegram.'}
-      </small>
-      <span>или в браузере</span>
-    </div>
+  ) : null
+  const miniLink = telegramUrl && !web.pending && (
+    <a className="subtle" href={telegramUrl} rel="noreferrer">
+      Открыть в Telegram <ArrowUpRight size={15} aria-hidden="true" />
+    </a>
   )
 
-  const login = (
-    <div className="panel login">
-      {showTelegram && !invite && <TelegramEntry state={state} send={send} busy={busy} />}
-      <form
-        onSubmit={(event) => {
-          event.preventDefault()
-          void enterTeam()
-        }}
-      >
-        {!showTelegram && !invite && !telegramUrl && <img className="crew" src={crew} alt="" />}
-        {invite ? (
-          <>
-            {previewError ? (
-              <>
-                <h2>Не удалось открыть приглашение</h2>
-                <p role="alert">{previewError}</p>
-                <button className="secondary" type="button" onClick={() => setAttempt(n => n + 1)}>
-                  Проверить ещё раз
-                </button>
-              </>
-            ) : (
-              <>
-                <div className="invite-team" aria-live="polite">
-                  <UsersRound size={18} /> {sameTeam ? currentTeam : invitedTeam || 'Проверяем приглашение…'}
-                </div>
-                <h2>Вас пригласили на ретро</h2>
-                <p>
-                  {sameTeam
-                    ? <>Вы уже в команде под именем «{state.me?.name}».</>
-                    : 'Добавьте свои темы и оцените карточки коллег. Вместе решите, нужна ли встреча.'}
-                  {currentTeam && !sameTeam && <> При входе вы смените доску. Ваши оценки в «{currentTeam}» сохранятся.</>}
-                </p>
-                {telegramOption}
-              </>
-            )}
-          </>
-        ) : (
-          <>
-            {!showTelegram && !web.account && <h2>Ретро команды</h2>}
-            {telegramOption}
-            <div className="entry-tabs" role="tablist" aria-label="Доступ к доске">
-              {tabs.map((label, index) => (
-                <button
-                  type="button"
-                  key={label}
-                  role="tab"
-                  aria-selected={create === (index === 0)}
-                  tabIndex={create === (index === 0) ? 0 : -1}
-                  onClick={() => {
-                    setCreate(index === 0)
-                    clearError()
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
-                    e.preventDefault()
-                    const next = e.currentTarget.parentElement!.children[
-                      1 - index
-                    ] as HTMLButtonElement
-                    next.click()
-                    next.focus()
-                  }}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-            <p className="entry-guide">
-              {create ? (
-                <>Пригласите коллег по ссылке{state.telegram ? ' и напоминайте им о голосовании в Telegram.' : ' и откройте итоги, когда будете готовы.'}</>
-              ) : 'Введите код от коллеги, чтобы добавить свои темы и оценить карточки команды.'}
-            </p>
-            {create ? (
-              <>
-                <label htmlFor="team">Название команды</label>
-                <div className="field">
-                  <UsersRound size={19} />
-                  <input
-                    id="team"
-                    autoFocus={screen === 'newTeam'}
-                    autoComplete="off"
-                    placeholder="Например, Маяк"
-                    required
-                    maxLength={64}
-                    value={teamName}
-                    onChange={(e) => setTeamName(e.target.value)}
-                  />
-                </div>
-              </>
-            ) : (
-              <>
-                <label htmlFor="code">Код команды</label>
-                <div className="field">
-                  <KeyRound size={19} />
-                  <input
-                    id="code"
-                    autoComplete="off"
-                    autoCapitalize="characters"
-                    spellCheck={false}
-                    placeholder="XXXX-XXXX-XXXX"
-                    maxLength={64}
-                    required
-                    value={code}
-                    onChange={(e) => setCode(e.target.value)}
-                  />
-                </div>
-              </>
-            )}
-          </>
-        )}
-        {sameTeam && (
-          <button type="button" className="primary" onClick={dismiss}>
-            Открыть доску <ArrowRight size={19} />
+  const form = (
+    <form onSubmit={event => {
+      event.preventDefault()
+      void enterTeam()
+    }}>
+      {invite && webLogin && (
+        <>
+          {webLogin}
+          {!web.account && <div className="division">или</div>}
+        </>
+      )}
+      {!invite && (create ? (
+        <>
+          <label htmlFor="team">Название команды</label>
+          <div className="field">
+            <UsersRound size={19} />
+            <input id="team" autoComplete="off" placeholder="Например, Маяк" required
+              maxLength={64} value={teamName} onChange={event => setTeamName(event.target.value)} />
+          </div>
+        </>
+      ) : (
+        <>
+          <label htmlFor="code">Код команды</label>
+          <div className="field">
+            <KeyRound size={19} />
+            <input id="code" autoComplete="off" autoCapitalize="characters" spellCheck={false}
+              placeholder="XXXX-XXXX-XXXX" maxLength={64} required value={code}
+              onChange={event => setCode(event.target.value)} />
+          </div>
+        </>
+      ))}
+      <label htmlFor="nickname">Имя или ник</label>
+      <div className="field">
+        <UserRound size={19} />
+        <input id="nickname" autoComplete="off" placeholder="Например, Саша" required
+          maxLength={32} value={name} onChange={event => setName(event.target.value)} />
+      </div>
+      {!invite && webLogin && <div className="inline-profile">{webLogin}</div>}
+      {(showTelegram || web.account) && (
+        <small className="telegram-hint">
+          {web.account && !create
+            ? 'Если вы уже в команде, откроется ваш прежний профиль.'
+            : 'Мы привяжем ваш Telegram к команде. Уведомления включаются отдельно.'}
+        </small>
+      )}
+      <button type="submit" className="primary submit-team" disabled={busy || !canEnter}>
+        {create ? 'Создать команду' : 'Войти в команду'} <ArrowRight size={18} />
+      </button>
+    </form>
+  )
+
+  const invitationPanel = (
+    <section className="team-panel panel" aria-labelledby="team-name">
+      {previewError ? (
+        <>
+          <h2 id="team-name">Не удалось открыть приглашение</h2>
+          <p role="alert">{previewError}</p>
+          <button className="secondary" type="button" onClick={() => setAttempt(n => n + 1)}>
+            Проверить ещё раз
+          </button>
+        </>
+      ) : (
+        <>
+          <h2 className="panel-title" id="team-name">
+            <img width="96" height="48" src={crew} alt="" />
+            <span>Вас пригласили в команду</span>
+            <strong className="invite-team" aria-live="polite">
+              {sameTeam ? currentTeam : invitedTeam || 'Проверяем приглашение…'}
+            </strong>
+          </h2>
+          {sameTeam ? (
+            <>
+              <p>Вы уже в команде под именем «{state.me?.name}».</p>
+              <button type="button" className="primary submit-team" onClick={dismiss}>
+                Открыть доску <ArrowRight size={19} />
+              </button>
+            </>
+          ) : (
+            <>
+              {currentTeam && <p>При входе вы смените доску. Ваши оценки в «{currentTeam}» сохранятся.</p>}
+              {form}
+            </>
+          )}
+        </>
+      )}
+      <div className="other-ways">
+        {!sameTeam && (
+          <button type="button" className="subtle" disabled={blocked} onClick={() => {
+            changeMode(currentTeam ? null : 'login')
+            dismiss()
+          }}>
+            {currentTeam ? 'Остаться на своей доске' : 'Другая команда'}
           </button>
         )}
-        {!sameTeam && !previewError && (
-          <>
-            <label htmlFor="nickname">Имя или ник</label>
-            <div className="field">
-              <UserRound size={19} />
-              <input
-                id="nickname"
-                autoComplete="off"
-                placeholder="Например, Саша"
-                required
-                maxLength={32}
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-              />
-            </div>
-            {(showTelegram || web.account) && (
-              <small className="telegram-hint">
-                {web.account && !create
-                  ? 'Если вы уже в команде, откроется ваш прежний профиль.'
-                  : 'Мы привяжем ваш Telegram к команде. Уведомления включаются отдельно.'}
-              </small>
-            )}
-            <button type="submit" className="primary" disabled={busy || !canEnter}>
-              {create ? 'Создать команду' : 'Войти в команду'} <ArrowRight size={19} />
-            </button>
-          </>
-        )}
-        {invite && !sameTeam && (
-          <button
-            type="button"
-            className="subtle"
-            disabled={busy}
-            onClick={() => {
-              clearError()
-              dismiss()
-            }}
-          >
-            {currentTeam ? 'Остаться на своей доске' : 'Ввести другой код или создать команду'}
-          </button>
-        )}
-        {!invite && !showTelegram && !web.account && (
-          <small>
-            {create
-              ? 'После создания вы получите код и ссылку для коллег.'
-              : 'Чтобы вернуться под своим именем, используйте прежний браузер.'}
-          </small>
-        )}
-      </form>
-      {showTelegram && !invite && <BrowserTransfer send={send} busy={busy} />}
-      {showTelegram && invite && !sameTeam && (
+        {miniLink}
+      </div>
+      {showTelegram && !sameTeam && (
         <details className="other-profiles" onToggle={event => setProfiles(event.currentTarget.open)}>
           <summary>Мои команды в Telegram</summary>
           {profiles && <TelegramEntry state={state} send={send} busy={busy} dismiss={dismiss} />}
         </details>
       )}
-    </div>
+    </section>
   )
 
+  const openCreate = () => changeMode('create')
   return (
-    <main className={'welcome landing' + (invite ? ' invited' : '')}>
-      <Intro
-        busy={busy || web.pending}
-        invited={!!invite}
-        onTry={() => {
-          clearError()
-          setScreen('demo')
-        }}
-      />
-      {login}
-    </main>
+    <>
+      {demo ? (
+        <SoloDemo onExit={() => onDemoChange(false)} invited={!!invite} onCreate={invite ? undefined : openCreate} />
+      ) : (
+        <main className={invite ? 'concept invited' : 'concept front'}>
+          <div className="pitch">
+            <h1>Ретро уже идёт. <span>А созвон точно нужен?</span></h1>
+            <p>Свайпайте карточки коллег и встречайтесь, только&nbsp;когда есть что обсудить.</p>
+            <div className="actions">
+              <button type="button" className={invite ? 'secondary try' : 'primary try'}
+                onClick={() => { clearError(); onDemoChange(true) }} disabled={blocked}>
+                <Flame size={21} strokeWidth={1.6} fill="currentColor" aria-hidden="true" />
+                Попробовать одному
+              </button>
+              <small>{invite ? '6 карточек · без входа в команду' : '6 карточек · без регистрации'}</small>
+              {!invite && (
+                <button type="button" className="secondary make-team" aria-haspopup="dialog" onClick={openCreate}>
+                  Создать команду <ArrowRight size={16} aria-hidden="true" />
+                </button>
+              )}
+            </div>
+            {invite && <Screenshots />}
+          </div>
+          {invite ? invitationPanel : <div className="stage-art"><Screenshots /></div>}
+        </main>
+      )}
+      {mode && !invite && (
+        <dialog className="entry-modal" ref={dialog} aria-labelledby="entry-heading"
+          onCancel={event => { if (busy) event.preventDefault() }}
+          onClose={() => changeMode(null)}
+          onClick={event => {
+            if (!busy && event.target === event.currentTarget) dialog.current?.close()
+          }}>
+          <section className="team-panel">
+            <button type="button" className="icon close" disabled={busy}
+              onClick={() => dialog.current?.close()} aria-label="Закрыть">
+              <X size={21} />
+            </button>
+            {mode === 'code' && (
+              <button type="button" className="icon return" disabled={busy}
+                onClick={() => changeMode('login')} aria-label="Назад">
+                <ArrowLeft size={21} />
+              </button>
+            )}
+            <div className="panel-title">
+              <img width="96" height="48" src={crew} alt="" />
+              <h2 id="entry-heading">{create ? 'Создать команду' : mode === 'code' ? 'Войти по коду' : 'Войти в команду'}</h2>
+            </div>
+            {mode === 'login' ? (
+              <>
+                {showTelegram && <TelegramEntry state={state} send={send} busy={busy} />}
+                {webLogin}
+                <button type="button" className="secondary by-code" disabled={blocked} onClick={() => changeMode('code')}>
+                  <KeyRound size={19} /> Войти по коду
+                </button>
+                {web.account && <button type="button" className="subtle" disabled={busy} onClick={openCreate}>Создать команду</button>}
+                {showTelegram && (
+                  <div className="telegram-entry transfer">
+                    <BrowserTransfer send={send} busy={busy} compact />
+                  </div>
+                )}
+              </>
+            ) : form}
+            {error && <p className="entry-error" role="alert">{error}</p>}
+            {miniLink && <div className="other-ways">{miniLink}</div>}
+          </section>
+        </dialog>
+      )}
+    </>
   )
 }

@@ -284,118 +284,12 @@ dialog {
   margin: 0 auto 16px;
   user-select: none;
 }
-.login .crew {
-  width: clamp(146px, 22vh, 210px);
-  margin-bottom: 10px;
-}
 .login p {
   max-width: 350px;
   margin: 8px auto 18px;
   text-wrap: balance;
   overflow-wrap: anywhere;
   font-size: 15px;
-}
-.login .entry-guide {
-  margin: -4px 0 16px;
-  font-size: 14px;
-  max-width: none;
-}
-.invite-team {
-  background: var(--pale);
-  color: var(--violet);
-  border-radius: 16px;
-  padding: 7px 14px;
-  margin: 0 auto 12px;
-  display: flex;
-  width: fit-content;
-  align-items: center;
-  gap: 7px;
-  font-weight: 650;
-  overflow-wrap: anywhere;
-}
-.invite-team svg {
-  flex: none;
-}
-.invited .login h2 {
-  margin-bottom: 8px;
-}
-.invited form .subtle {
-  width: 100%;
-  min-height: 36px;
-  font-size: 14px;
-}
-.invited form .secondary {
-  margin-bottom: 12px;
-}
-.telegram-hint {
-  margin: 12px 0 -6px;
-  text-wrap: pretty;
-}
-.telegram-option a,
-.web-signin {
-  display: flex;
-  width: 100%;
-  justify-content: center;
-  align-items: center;
-  gap: 9px;
-  min-height: 48px;
-  padding: 10px 12px;
-  border-radius: 14px;
-  background: light-dark(#e4f4ff, #193c55);
-  color: light-dark(#00649d, #8bd6ff);
-  text-decoration: none;
-  font-size: 16px;
-  font-weight: 650;
-  letter-spacing: -0.015em;
-}
-.telegram-option a:hover,
-.web-signin:hover:not(:disabled) {
-  background: light-dark(#d5eeff, #204b69);
-}
-.telegram-option a:focus-visible {
-  outline: 3px solid #53ade6;
-  outline-offset: 3px;
-}
-.telegram-option small {
-  margin: 8px auto 0;
-  text-wrap: balance;
-  color: var(--subtle);
-}
-.telegram-option span {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin: 14px 0;
-  font-size: 13px;
-  color: var(--soft);
-}
-.telegram-option span::before,
-.telegram-option span::after {
-  content: '';
-  flex: 1;
-  height: 1px;
-  background: var(--line);
-}
-.web-login a.mini-link {
-  min-height: 34px;
-  gap: 4px;
-  margin: 3px auto 0;
-  padding: 4px;
-  background: transparent;
-  font-size: 14px;
-}
-.web-login .mini-link:hover {
-  text-decoration: underline;
-}
-.web-login span {
-  margin-top: 4px;
-}
-.web-login button.subtle {
-  min-height: 42px;
-  margin-bottom: 10px;
-}
-.web-login small.telegram-error {
-  color: var(--red);
 }
 .web-account {
   margin-bottom: 14px;
@@ -437,15 +331,11 @@ dialog {
   font-size: 14px;
   color: var(--subtle);
 }
-.entry-tabs [aria-selected='true'],
 .entry-tabs [aria-pressed='true'],
 .outcome-switch [aria-pressed='true'] {
   color: var(--violet);
   background: var(--surface);
   box-shadow: 0 1px 5px #22174017;
-}
-.login .field + label {
-  margin-top: 14px;
 }
 .login label {
   text-align: left;
@@ -501,9 +391,6 @@ input:focus,
 .login .primary:disabled {
   background: light-dark(#7854ec, #4d3c7b);
   color: light-dark(#fff, #d6cbf7);
-}
-.login small {
-  font-size: 12.5px;
 }
 dialog {
   width: min(465px, calc(100% - 32px));
@@ -713,13 +600,6 @@ dialog p {
 .telegram-entry {
   text-align: center;
   overflow-wrap: anywhere;
-}
-.login > .telegram-entry:not(.transfer) {
-  margin-bottom: 16px;
-}
-.login > .transfer {
-  border-top: 1px solid var(--line);
-  margin-top: 4px;
 }
 .other-profiles,
 .team-dialog .telegram-entry {
@@ -1498,9 +1378,6 @@ textarea {
     width: 225px;
     margin-bottom: 14px;
   }
-  .login small {
-    font-size: 12px;
-  }
   .workspace {
     padding: 18px 14px 44px;
   }
@@ -1641,9 +1518,6 @@ textarea {
   .team-code {
     font-size: 15px;
   }
-  .login .crew {
-    width: 136px;
-  }
   .menu {
     gap: 0;
   }
@@ -1665,50 +1539,6 @@ textarea {
   }
 }
 
-.landing {
-  width: min(100%, 1192px);
-  margin: auto;
-  padding: 48px 46px 62px;
-  grid-template-columns: minmax(0, 1fr) minmax(380px, 42%);
-  gap: clamp(32px, 6vw, 88px);
-}
-.intro {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  justify-self: start;
-  width: 100%;
-  container-type: inline-size;
-}
-.intro h1 {
-  font-size: clamp(26px, 9.2cqi, 54px);
-  line-height: 1.08;
-  letter-spacing: -0.043em;
-  font-weight: 780;
-}
-.intro h1 span {
-  display: block;
-  width: fit-content;
-  position: relative;
-  color: var(--violet);
-}
-.intro h1 span::after {
-  content: '';
-  position: absolute;
-  left: 1%;
-  right: -3%;
-  top: 103%;
-  height: 0.21em;
-  border-radius: 50%;
-  border-top: 0.085em solid light-dark(#ff9675, #ffac92);
-  transform: rotate(-1.6deg);
-}
-.intro-lead {
-  margin-top: 30px;
-  font-size: 19px;
-  line-height: 1.45;
-  color: var(--subtle);
-  text-wrap: balance;
-}
 .outcome-switch {
   grid-template-columns: auto auto;
   width: fit-content;
@@ -1721,123 +1551,6 @@ textarea {
 }
 .outcome-switch button:hover {
   color: var(--violet);
-}
-.screens {
-  display: grid;
-  width: 100%;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
-  margin: 22px auto;
-}
-.screen-match {
-  grid-column: 1 / -1;
-  width: min(96%, 366px);
-  justify-self: center;
-}
-.screens img {
-  display: var(--light-shot, block);
-  width: 100%;
-  height: auto;
-  border-radius: 18px;
-  box-shadow: 0 6px 20px light-dark(#38286614, #05031548);
-}
-.screens img + img {
-  display: var(--dark-shot, none);
-}
-:root[data-theme='dark'] .screens {
-  --light-shot: none;
-  --dark-shot: block;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme]) .screens {
-    --light-shot: none;
-    --dark-shot: block;
-  }
-}
-@container (max-width: 500px) {
-  .screens {
-    grid-template-columns: 1fr;
-    width: min(100%, 394px);
-    order: 1;
-    gap: 0;
-    margin-block: 18px 0;
-  }
-  .screens > div {
-    width: min(88%, 304px);
-  }
-  .screens .screen-match {
-    justify-self: start;
-    width: min(97%, 340px);
-  }
-  .screens > div:nth-child(2) {
-    justify-self: end;
-    margin-block: -6px;
-  }
-}
-.try-demo {
-  border-top: 1px solid var(--line);
-  padding-top: 22px;
-  display: grid;
-  grid-template-columns: 1fr auto;
-  align-items: center;
-  gap: 20px;
-}
-.try-demo h2 {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 19px;
-}
-.try-demo h2 svg {
-  color: light-dark(#ed503f, #ff917a);
-  fill: currentColor;
-}
-.try-demo p {
-  margin-top: 5px;
-  color: var(--subtle);
-  font-size: 15px;
-  line-height: 1.4;
-  text-wrap: pretty;
-}
-.demo-action {
-  display: grid;
-  justify-items: center;
-  gap: 6px;
-}
-.try-demo button {
-  min-height: 54px;
-  padding-inline: 23px;
-  font-size: 16px;
-}
-.try-demo small {
-  color: var(--subtle);
-  font-weight: 480;
-  font-size: 12px;
-}
-@container (max-width: 500px) {
-  .try-demo {
-    border-top: 0;
-    grid-template-columns: 1fr;
-    gap: 10px;
-    text-align: center;
-    padding-top: 16px;
-  }
-  .try-demo h2 {
-    justify-content: center;
-    font-size: 17px;
-  }
-  .try-demo p {
-    font-size: 14px;
-    text-wrap: balance;
-  }
-}
-.landing .login {
-  padding-block: 30px;
-}
-.login h2 {
-  margin: 0 0 22px;
-  font-size: 28px;
-  letter-spacing: -0.045em;
 }
 .solo {
   max-width: 708px;
@@ -1852,91 +1565,6 @@ textarea {
 .solo-finish .form-actions {
   margin-top: 20px;
 }
-@media (min-width: 851px) and (max-height: 800px) {
-  .landing {
-    padding-block: 12px;
-  }
-  .intro h1 {
-    font-size: min(9.2cqi, 44px);
-  }
-  .intro-lead {
-    margin-top: 20px;
-    font-size: 16px;
-  }
-  .screens {
-    margin-block: 12px;
-  }
-  .try-demo {
-    padding-top: 10px;
-  }
-  .try-demo button {
-    min-height: 48px;
-  }
-}
-@media (max-width: 1060px) {
-  .landing {
-    padding-inline: 32px;
-    gap: 30px;
-  }
-  .landing .login {
-    padding-inline: 26px;
-  }
-}
-@media (max-width: 850px) {
-  .landing {
-    grid-template-columns: minmax(0, 1fr);
-    justify-items: center;
-    align-content: center;
-    padding: 21px 16px 18px;
-    gap: 19px;
-  }
-  .intro {
-    justify-self: center;
-    width: min(100%, 464px);
-  }
-  .intro h1 {
-    text-align: center;
-  }
-  .intro h1 span {
-    margin-inline: auto;
-  }
-  .intro-lead {
-    margin-top: 20px;
-    font-size: clamp(14px, 4cqi, 17px);
-    text-align: center;
-  }
-  .try-demo button {
-    min-height: 48px;
-  }
-  .landing .login {
-    padding: 18px;
-  }
-  .invited .login,
-  .login:has(.telegram-teams) {
-    grid-row: 1;
-  }
-  .invited .intro {
-    padding-block: 6px 12px;
-  }
-  .invited .intro h1 {
-    font-size: min(9.2cqi, 30px);
-  }
-  .invited .login p {
-    font-size: 14px;
-    margin-bottom: 14px;
-  }
-  .invited .other-profiles {
-    margin-top: 8px;
-    padding-top: 8px;
-  }
-  .landing .crew {
-    display: none;
-  }
-  .login h2 {
-    margin-bottom: 15px;
-    font-size: 23px;
-  }
-}
 @media (max-width: 570px) {
   .solo-finish {
     padding: 16px 18px 22px;
@@ -1949,29 +1577,5 @@ textarea {
   .solo .toolbar .tag {
     font-size: 13px;
     gap: 5px;
-  }
-}
-@media (max-width: 850px) and (max-height: 750px) {
-  .landing {
-    padding-top: 14px;
-  }
-  .intro-lead {
-    margin-top: 16px;
-  }
-  .try-demo {
-    padding-top: 10px;
-    gap: 8px;
-  }
-}
-@media (max-width: 460px) {
-  .landing:not(.invited) .entry-guide {
-    font-size: 13px;
-    margin-bottom: 12px;
-  }
-  .landing:not(.invited) .entry-tabs {
-    margin-bottom: 14px;
-  }
-  .landing:not(.invited) .login .primary {
-    margin-top: 16px;
   }
 }

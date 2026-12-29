@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { playDemo } from './demo'
 import type { Snapshot } from '../frontend/src/api'
 
 const code = 'PW8K3ADRX6M2'
@@ -19,6 +20,15 @@ const guest: Snapshot = {
 }
 
 test.afterEach(async ({ context }) => context.unrouteAll({ behavior: 'wait' }))
+
+async function expectGuestLogin(page: Page) {
+  const dialog = page.getByRole('dialog', { name: 'Войти в команду' })
+  await expect(login(page)).toBeEnabled()
+  await dialog.getByRole('button', { name: 'Войти по коду' }).click()
+  const byCode = page.getByRole('dialog', { name: 'Войти по коду' })
+  await expect(byCode.getByLabel('Имя или ник')).toHaveValue('')
+  await expect(byCode.getByRole('button', { name: 'Войти в команду' })).toBeDisabled()
+}
 
 // Keep real popup origins and postMessage, without sending any requests to Telegram.
 async function openLogin(
@@ -61,7 +71,11 @@ async function openLogin(
     expect(request.method()).toBe('POST')
     const data = request.postDataJSON()
     if (path === '/api/page-event') {
-      expect([{ event: action === 'join' ? 'web_invites' : 'landing' }, { event: 'board_opens' }]).toContainEqual(data)
+      if (action === 'restore' && /^demo_(started|step_[1-5]|finished)$/.test(data.event)) {
+        expect(Object.keys(data)).toEqual(['event'])
+      } else {
+        expect([{ event: action === 'join' ? 'web_invites' : 'landing' }, { event: 'board_opens' }]).toContainEqual(data)
+      }
       return route.fulfill({ status: 204 })
     }
     if (path === '/api/invitation') {
@@ -91,6 +105,10 @@ async function openLogin(
     return route.fulfill({ json: state })
   })
   await page.goto(action === 'join' ? '/?from=source-check#invite=' + code : '/')
+  if (action !== 'join') {
+    await page.getByRole('button', { name: 'Войти', exact: true }).click()
+    await expect(page.getByRole('dialog', { name: 'Войти в команду' })).toBeVisible()
+  }
   await expect(page.getByRole('link', { name: 'Открыть в Telegram' })).toBeVisible()
   const opened = page.waitForEvent('popup')
   await login(page).click()
@@ -105,8 +123,11 @@ for (const [format, result] of [['JWT', idToken], ['Widget', widget]] as const) 
   test(`Telegram открывает выбранную команду только после подтверждения (${format})`, async ({ page, baseURL }) => {
     const { confirm, writes } = await openLogin(page, baseURL!, 'restore', { result })
     await confirm.click()
-    await expect(page.getByText(/^Мои команды/)).toBeVisible()
-    const team = page.getByRole('button', { name: /Причал/ })
+    const dialog = page.getByRole('dialog')
+    await expect(dialog.getByText(/^Мои команды/)).toBeVisible()
+    await expect(dialog.getByRole('button', { name: 'Создать команду' })).toBeVisible()
+    await expect(dialog.getByRole('button', { name: 'Войти по коду' })).toBeVisible()
+    const team = dialog.getByRole('button', { name: /Причал/ })
     await expect(team).toContainText('Парус')
     expect(writes).toEqual(['begin', 'verify'])
     const stored = await page.evaluate(() =>
@@ -125,8 +146,7 @@ for (const reply of [{ result: false }, { result: widget, error: 'access_denied'
     const { confirm, writes } = await openLogin(page, baseURL!, 'restore', reply)
     await confirm.click()
     await expect(page.getByRole('alert')).toBeVisible()
-    await expect(login(page)).toBeEnabled()
-    await expect(page.getByLabel('Имя или ник')).toHaveValue('')
+    await expectGuestLogin(page)
     expect(writes).toEqual(['begin'])
   })
 }
@@ -136,12 +156,18 @@ for (const action of ['join', 'teams'] as const) {
   test(`Telegram в браузере позволяет изменить имя перед действием «${submit}»`, async ({ page, baseURL }) => {
     const { confirm, writes } = await openLogin(page, baseURL!, action)
     await confirm.click()
-    const name = page.getByLabel('Имя или ник')
+    if (action === 'teams') {
+      const dialog = page.getByRole('dialog')
+      await expect(dialog.getByText(/^Мои команды/)).toBeVisible()
+      await dialog.getByRole('button', { name: 'Создать команду' }).click()
+    }
+    const form = action === 'join' ? page.getByRole('main') : page.getByRole('dialog', { name: 'Создать команду' })
+    const name = form.getByLabel('Имя или ник')
     await expect(name).toHaveValue('Лиса')
     expect(writes).toEqual(['begin', 'verify'])
     await name.fill('Белка')
-    if (action === 'teams') await page.getByLabel('Название команды').fill('Причал')
-    await page.getByRole('button', { name: submit, exact: true }).click()
+    if (action === 'teams') await form.getByLabel('Название команды').fill('Причал')
+    await form.getByRole('button', { name: submit, exact: true }).click()
     await expect(page.locator('.username')).toHaveText('Белка')
     expect(writes).toEqual(['begin', 'verify', action])
   })
@@ -167,8 +193,7 @@ test('сообщения из другого окна или с другого �
   expect(writes).toEqual(['begin'])
   await popup.close()
   await expect(page.getByRole('alert')).toHaveText('Вход через Telegram отменён.')
-  await expect(login(page)).toBeEnabled()
-  await expect(page.getByLabel('Имя или ник')).toHaveValue('')
+  await expectGuestLogin(page)
   expect(writes).toEqual(['begin'])
 })
 
@@ -189,17 +214,56 @@ test('после истечения входа форма не отправля�
   expect(writes).toEqual(['begin', 'verify'])
 })
 
+test('к своей команде можно вернуться через Telegram из итогов демо', async ({ page, baseURL }) => {
+  const { confirm, writes } = await openLogin(page, baseURL!, 'restore')
+  await confirm.click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByText(/^Мои команды/)).toBeVisible()
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Попробовать одному' }).click()
+  await playDemo(page, [1])
+  await page.getByRole('button', { name: 'Создать команду' }).click()
+  await dialog.getByRole('button', { name: /Причал/ }).click()
+  await expect(page.locator('.people')).toContainText('Причал')
+  await expect(dialog).toHaveCount(0)
+  expect(writes).toEqual(['begin', 'verify', 'restore'])
+})
+
+test('закрытие окна после ошибки не отменяет истечение входа через Telegram', async ({ page, baseURL }) => {
+  await page.clock.install()
+  const { confirm } = await openLogin(page, baseURL!, 'teams')
+  await confirm.click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: 'Создать команду' }).click()
+  await dialog.getByLabel('Имя или ник').fill('Белка')
+  await dialog.getByLabel('Название команды').fill('Причал')
+  await page.clock.fastForward(301_000)
+  await expect(dialog.getByRole('alert')).toContainText('Время на выбор команды истекло')
+  await page.evaluate(() => { window.open = () => null })
+  await login(page).click()
+  await expect(dialog.getByRole('alert')).toContainText('Разрешите всплывающие окна')
+  await page.keyboard.press('Escape')
+  await page.getByRole('main').getByRole('button', { name: 'Создать команду' }).click()
+  const submit = dialog.getByRole('button', { name: 'Создать команду' })
+  await expect(submit).toBeDisabled()
+  await dialog.getByRole('button', { name: 'Продолжить без Telegram' }).click()
+  await expect(submit).toBeEnabled()
+})
+
 test('при блокировке окна сохраняется обычный вход', async ({ page }) => {
   await page.route('**/api/state', route => route.fulfill({ json: guest }))
   await page.route('**/api/page-event', route => route.fulfill({ status: 204 }))
   await page.addInitScript(() => { window.open = () => null })
   await page.goto('/')
-  await page.getByLabel('Имя или ник').fill('Лиса')
-  await page.getByLabel('Название команды').fill('Причал')
+  await page.getByRole('button', { name: 'Создать команду', exact: true }).click()
+  const create = page.getByRole('dialog', { name: 'Создать команду' })
+  await create.getByLabel('Имя или ник').fill('Лиса')
+  await create.getByLabel('Название команды').fill('Причал')
   await login(page).click()
-  await expect(page.getByRole('alert')).toContainText('Разрешите всплывающие окна')
-  await expect(page.getByRole('button', { name: 'Создать команду', exact: true })).toBeEnabled()
-  await expect(page.getByLabel('Имя или ник')).toHaveValue('Лиса')
+  await expect(create.getByRole('alert')).toContainText('Разрешите всплывающие окна')
+  await expect(create.getByRole('button', { name: 'Создать команду', exact: true })).toBeEnabled()
+  await expect(create.getByLabel('Имя или ник')).toHaveValue('Лиса')
+  await expect(create.getByLabel('Название команды')).toHaveValue('Причал')
 })
 
 test('кнопка отмены закрывает окно Telegram до проверки профиля', async ({ page, baseURL }) => {
@@ -207,8 +271,7 @@ test('кнопка отмены закрывает окно Telegram до про
   const closed = popup.waitForEvent('close')
   await page.getByRole('button', { name: 'Отменить вход' }).click()
   await closed
-  await expect(login(page)).toBeEnabled()
-  await expect(page.getByLabel('Имя или ник')).toHaveValue('')
+  await expectGuestLogin(page)
   expect(writes).toEqual(['begin'])
 })
 

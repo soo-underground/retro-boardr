@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import type { TeamState, TelegramProfiles } from '../frontend/src/api'
 
 const linkCode = 'PW8K3ADRX6M2'
@@ -9,8 +9,8 @@ test.afterEach(async ({ page }) => {
   await page.unrouteAll({ behavior: 'wait' })
 })
 
-function button(page: Page, name: string) {
-  return page.getByRole('button', { name, exact: true })
+function button(scope: Page | Locator, name: string) {
+  return scope.getByRole('button', { name, exact: true })
 }
 
 function telegramLink(page: Page) {
@@ -20,15 +20,28 @@ function telegramLink(page: Page) {
 async function expectIntro(page: Page) {
   await expect(page.getByRole('heading', { level: 1, name: 'Ретро уже идёт. А созвон точно нужен?' })).toBeVisible()
   await expect(page.getByText(
-    'Собирайте темы в течение спринта, свайпайте карточки коллег и встречайтесь, только когда есть что обсудить.',
+    'Свайпайте карточки коллег и встречайтесь, только когда есть что обсудить.',
     { exact: true },
   )).toBeVisible()
 }
 
+async function openEntry(page: Page, action: 'Создать команду' | 'Войти') {
+  await button(page, action).click()
+  const dialog = page.getByRole('dialog', { name: action === 'Войти' ? 'Войти в команду' : action })
+  await expect(dialog).toBeVisible()
+  return dialog
+}
+
 async function createTeam(page: Page, mini = false) {
-  await page.getByLabel('Название команды').fill('Причал')
-  await page.getByLabel('Имя или ник').fill('Парус')
-  await button(page, 'Создать команду').click()
+  const create = await openEntry(page, 'Создать команду')
+  if (mini) {
+    await expect(create.getByText(/Мы привяжем ваш Telegram к команде/)).toBeVisible()
+    await expect(telegramLink(page)).toHaveCount(0)
+    await expect(button(create, 'Войти через Telegram')).toHaveCount(0)
+  }
+  await create.getByLabel('Название команды').fill('Причал')
+  await create.getByLabel('Имя или ник').fill('Парус')
+  await button(create, 'Создать команду').click()
   if (!mini) await expect(button(page, 'Профиль Telegram')).toBeVisible()
 }
 
@@ -200,8 +213,14 @@ async function mockTelegram(page: Page, baseURL: string) {
 
 test('локальная установка без своего бота не предлагает перейти в публичный Telegram', async ({ page }) => {
   await page.goto('/')
-  await expect(page.getByLabel('Название команды')).toBeVisible()
   await expect(telegramLink(page)).toHaveCount(0)
+  for (const action of ['Создать команду', 'Войти'] as const) {
+    const dialog = await openEntry(page, action)
+    await expect(telegramLink(page)).toHaveCount(0)
+    await expect(button(dialog, 'Войти через Telegram')).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect(dialog).toBeHidden()
+  }
 })
 
 test('ссылка на Telegram в браузере учитывает код из формы или подтверждённого приглашения', async ({
@@ -212,26 +231,41 @@ test('ссылка на Telegram в браузере учитывает код �
   const start = 'https://t.me/retro_test_bot?startapp'
   await page.goto('/')
   await expectIntro(page)
+  const firstLogin = await openEntry(page, 'Войти')
   await expect(link).toHaveAttribute('href', start)
   await expect(link).toHaveAttribute('rel', 'noreferrer')
+  await page.keyboard.press('Escape')
+  await expect(firstLogin).toBeHidden()
   await createTeam(page)
   const { code } = app.team()
   await button(page, 'Выйти').click()
-  await page.getByRole('tab', { name: 'Войти в команду' }).click()
-  await page.getByLabel('Имя или ник').fill('Лис')
-  const field = page.getByLabel('Код команды')
+  const login = await openEntry(page, 'Войти')
+  await button(login, 'Войти по коду').click()
+  const join = page.getByRole('dialog', { name: 'Войти по коду' })
+  await join.getByLabel('Имя или ник').fill('Лис')
+  const field = join.getByLabel('Код команды')
   await field.fill(code.slice(0, 6))
   await expect(link).toHaveAttribute('href', start)
   await field.fill([code.slice(0, 4), code.slice(4, 8), code.slice(8)].join(' - ').toLowerCase())
   await expect(link).toHaveAttribute('href', start + '=' + code)
-  await page.getByRole('tab', { name: 'Создать команду' }).click()
-  await page.getByLabel('Название команды').fill('Море')
+  await page.keyboard.press('Escape')
+  await expect(join).toBeHidden()
+  const create = await openEntry(page, 'Создать команду')
+  await create.getByLabel('Название команды').fill('Море')
   await expect(link).toHaveAttribute('href', start)
+  await page.keyboard.press('Escape')
+  await expect(create).toBeHidden()
 
   await page.goto('/#invite=' + code)
   await expect(page.locator('.invite-team')).toContainText('Причал')
   await expectIntro(page)
   await expect(link).toHaveAttribute('href', start + '=' + code)
+  await button(page, 'Другая команда').click()
+  await expect(login).toBeVisible()
+  await expect(link).toHaveAttribute('href', start)
+  expect(new URL(page.url()).hash).toBe('')
+  await page.keyboard.press('Escape')
+  await expect(login).toBeHidden()
   await page.goto('/#invite=' + 'A'.repeat(12))
   await expect(page.getByRole('alert')).toContainText('Команда не найдена')
   await expect(link).toHaveCount(0)
@@ -243,8 +277,6 @@ test('создание команды в Mini App привязывает про�
   const app = await mockTelegram(page, baseURL!)
   await page.setViewportSize({ width: 360, height: 740 })
   await app.launch(undefined, '6.10')
-  await expect(page.getByText(/Мы привяжем ваш Telegram к команде/)).toBeVisible()
-  await expect(telegramLink(page)).toHaveCount(0)
   await createTeam(page, true)
   const welcome = page.getByRole('dialog', { name: 'Команда создана' })
   await expect(welcome).toBeVisible()
@@ -303,9 +335,9 @@ test('по приглашению в Mini App можно попробовать 
     expect(response.request().postDataJSON()).toEqual({ code })
     expect(await response.json()).toEqual({ teamName: 'Причал' })
     await expectIntro(page)
-    await expect(page.getByRole('heading', { name: 'Вас пригласили на ретро' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Вас пригласили в команду' })).toBeVisible()
     await expect(page.getByText(/Мы привяжем ваш Telegram к команде/)).toBeVisible()
-    await expect(page.getByRole('main')).toContainText('Причал')
+    await expect(page.locator('.invite-team')).toContainText('Причал')
     await expect(telegramLink(page)).toHaveCount(0)
     const nickname = page.getByLabel('Имя или ник')
     await expect(nickname).toHaveValue('Лиса')
@@ -316,7 +348,7 @@ test('по приглашению в Mini App можно попробовать 
     await expect(page.locator('.deck')).toContainText('2 из 6')
     await expect(page.locator('.deck .category')).toHaveText('Что мешало')
     await button(page, 'К приглашению').click()
-    await expect(page.getByRole('main')).toContainText('Причал')
+    await expect(page.locator('.invite-team')).toContainText('Причал')
     await expect(nickname).toHaveValue('Белка')
     expect(app.calls).not.toContain('join')
     await app.checkPrivacy()
@@ -365,26 +397,28 @@ test('код из браузера связывает профиль, котор
   await page.goto('about:blank')
   await page.context().clearCookies({ name: /retro_session$/ })
   await app.launch()
-  const transfer = page.getByText('Уже пользовались retro-boardr в браузере?', { exact: true })
-  await expect(transfer).toBeVisible()
+  await expect(button(page, 'Войти')).toBeVisible()
   await expect(button(page, 'У меня есть код привязки')).toBeHidden()
-  await transfer.click()
-  await button(page, 'У меня есть код привязки').click()
-  await page.getByLabel('Код привязки').fill(code)
-  await button(page, 'Привязать и войти').click()
+  const login = await openEntry(page, 'Войти')
+  await expect(telegramLink(page)).toHaveCount(0)
+  await button(login, 'У меня есть код привязки').click()
+  await login.getByLabel('Код привязки').fill(code)
+  await button(login, 'Привязать и войти').click()
   const ownerAction = button(page, 'Начать следующий раунд')
   await expect(ownerAction).toBeVisible()
   expect(app.calls).toContain('redeem')
   expect(app.calls).not.toContain('notifications')
   await button(page, 'Выйти').click()
-  await expect(page.getByText(/^Мои команды/)).toBeInViewport()
-  const team = page.getByRole('button', { name: /Причал/ })
+  await openEntry(page, 'Войти')
+  await expect(login.getByText(/^Мои команды/)).toBeInViewport()
+  const team = login.getByRole('button', { name: /Причал/ })
   await expect(team).toContainText('Парус')
   await expect(team).toContainText('Раунд 1')
   expect(app.calls).not.toContain('restore')
   await team.click()
   await expect(ownerAction).toBeVisible()
   await button(page, 'Выйти').click()
+  await openEntry(page, 'Войти')
   await expect(team).toBeVisible()
   await app.launch('team_' + app.team().id)
   await expect(ownerAction).toBeVisible()

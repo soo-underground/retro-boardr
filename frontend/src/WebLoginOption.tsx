@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowUpRight, Send } from 'lucide-react'
+import { Send } from 'lucide-react'
 import type { WebProfile } from './api'
 import { webLoginRedirect } from './telegram'
 import { TelegramTeams } from './TelegramProfile'
@@ -43,14 +43,18 @@ export function useWebLogin() {
     }
   }
 
-  function reset() {
+  function cancel() {
     controller.current?.abort()
-    setAccount(undefined)
-    setExpired(false)
     setError('')
   }
 
-  return { account, pending, expired, error, start, reset }
+  function reset() {
+    cancel()
+    setAccount(undefined)
+    setExpired(false)
+  }
+
+  return { account, pending, expired, error, start, cancel, reset }
 }
 
 type Props = Controls & {
@@ -58,11 +62,10 @@ type Props = Controls & {
   code: string
   invited: boolean
   dismiss: () => void
-  miniUrl: string
   clearError: () => void
 }
 
-export function WebLoginOption({ login, send, busy, code, invited, dismiss, miniUrl, clearError }: Props) {
+export function WebLoginOption({ login, send, busy, code, invited, dismiss, clearError }: Props) {
   const { account, pending, expired, error, start, reset } = login
   const redirect = webLoginRedirect(code)
   const fromLegacy = new URLSearchParams(location.hash.slice(1)).get('login') === 'telegram'
@@ -94,35 +97,26 @@ export function WebLoginOption({ login, send, busy, code, invited, dismiss, mini
   }
 
   return (
-    <div className="telegram-option web-login">
+    <>
       {redirect ? (
-        <a href={redirect} rel="noreferrer">{button}</a>
+        <a className="tg-login" href={redirect} rel="noreferrer">{button}</a>
       ) : (
-        <button type="button" className="web-signin" disabled={busy || pending}
+        <button type="button" className="tg-login" disabled={busy || pending}
           autoFocus={fromLegacy} onClick={() => { clearError(); void start() }}>
           {pending ? 'Подтвердите вход в Telegram' : button}
         </button>
       )}
       {pending ? (
-        <button type="button" className="subtle" onClick={reset}>Отменить вход</button>
+        <button type="button" className="subtle" onClick={login.cancel}>Отменить вход</button>
       ) : (
         <>
           {error && <small className="telegram-error" role="alert">{error}</small>}
           {expired && !error && <small role="alert">Время на выбор команды истекло. Войдите ещё раз.</small>}
-          <small>
-            {redirect ? 'Продолжите вход на ' + new URL(redirect).host
-              : fromLegacy ? 'Вы на основном сайте. Нажмите кнопку выше, чтобы подтвердить вход.'
-              : invited ? 'Войдите под своим профилем, оставаясь в браузере.'
-              : 'Ваши команды откроются в этом браузере.'}
-          </small>
-          <a href={miniUrl} className="mini-link" rel="noreferrer">
-            Открыть в Telegram <ArrowUpRight size={16} aria-hidden="true" />
-          </a>
-          {expired
-            ? <button type="button" className="subtle" onClick={reset}>Продолжить без Telegram</button>
-            : <span>или по имени</span>}
+          {redirect && <small>Продолжите вход на {new URL(redirect).host}</small>}
+          {fromLegacy && !redirect && <small>Вы на основном сайте. Нажмите кнопку выше, чтобы подтвердить вход.</small>}
+          {expired && <button type="button" className="subtle" onClick={reset}>Продолжить без Telegram</button>}
         </>
       )}
-    </div>
+    </>
   )
 }

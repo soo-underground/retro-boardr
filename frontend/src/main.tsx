@@ -16,7 +16,7 @@ import { categories, firstDeck } from './categories'
 import { mini, ready } from './telegram'
 import { SoloDemo } from './SoloDemo'
 import { Participants, TeamWelcome } from './Participants'
-import { TeamEntry, useInvitation } from './TeamEntry'
+import { TeamEntry, useInvitation, type EntryMode } from './TeamEntry'
 import { useBoard, type Controls } from './useBoard'
 import { Deck } from './Deck'
 import { Results } from './Results'
@@ -25,6 +25,7 @@ import { ThemeToggle } from './ThemeToggle'
 import mark from '../mark.png'
 import crew from './crew.svg'
 import './styles.css'
+import './landing.css'
 
 function Help({ telegram }: { telegram: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null)
@@ -33,6 +34,7 @@ function Help({ telegram }: { telegram: boolean }) {
       <button
         className="subtle help"
         onClick={() => dialog.current?.showModal()}
+        title="Как это работает"
         aria-label="Как это работает"
       >
         <CircleHelp size={19} />
@@ -411,9 +413,9 @@ function HistoryCard({ category, text }: { category: Category; text: string }) {
   )
 }
 
-function Header({ children }: { children?: ReactNode }) {
+function Header({ children, onLogin }: { children?: ReactNode; onLogin?: () => void }) {
   return (
-    <header>
+    <header className={onLogin ? 'entry-header' : undefined}>
       <div className="nav">
         <div className="wordmark">
           <img src={mark} alt="" />
@@ -421,6 +423,11 @@ function Header({ children }: { children?: ReactNode }) {
           <small>свайпай сейчас, созвон — по необходимости</small>
         </div>
         <div className="menu">
+          {onLogin && (
+            <button type="button" className="account-link" aria-haspopup="dialog" onClick={onLogin}>
+              Войти
+            </button>
+          )}
           <ThemeToggle />
           {children}
         </div>
@@ -432,35 +439,53 @@ function Header({ children }: { children?: ReactNode }) {
 function App() {
   const { state, send, busy, error, offline, refresh, clearError, welcome, closeWelcome } = useBoard()
   const { invite, dismiss } = useInvitation()
-  const [entryDemo, setEntryDemo] = useState(false)
-  const [direct, setDirect] = useState<'demo' | 'home' | 'create'>(mini?.demo ? 'demo' : 'home')
+  const [demo, setDemo] = useState(!!mini?.demo)
+  const [entryMode, setEntryMode] = useState<EntryMode>(() =>
+    !invite && new URLSearchParams(location.hash.slice(1)).get('login') === 'telegram' ? 'login' : null,
+  )
   const [opening, setOpening] = useState(Boolean(mini?.teamId && mini.initData))
   const started = useRef(false)
   useEffect(() => {
     if (!opening || !state || started.current) return
     started.current = true
-    if (invite || direct === 'demo' || !state.telegram || !mini?.teamId) {
+    if (invite || demo || !state.telegram || !mini?.teamId) {
       setOpening(false)
       return
     }
     // A notification identifies a team, never a user. The server requires an existing link.
     void send({ kind: 'telegram/restore', teamId: mini.teamId }).finally(() => setOpening(false))
-  }, [opening, state, send, direct, invite])
-  // The entry form may be below the fold on a phone.
+  }, [opening, state, send, demo, invite])
+  // A board change must not leave the entry dialog or guest demo open.
+  useLayoutEffect(() => {
+    if (state?.me && entryMode) {
+      setEntryMode(null)
+      setDemo(false)
+    }
+  }, [state?.me?.id, entryMode])
+  useEffect(() => {
+    const followInvite = () => {
+      setDemo(false)
+      setEntryMode(null)
+    }
+    window.addEventListener('hashchange', followInvite)
+    return () => window.removeEventListener('hashchange', followInvite)
+  }, [])
   useLayoutEffect(() => {
     window.scrollTo(0, 0)
   }, [state?.me?.id, invite, welcome])
   const teamState = state?.me && state.team ? { ...state, team: state.team, me: state.me } : null
   // Count an actual visit, never a socket refresh, poll or round change.
-  const boardViewer = !opening && !invite && direct !== 'demo' && !welcome ? teamState?.me.id : undefined
+  const boardViewer = !opening && !invite && !demo && !welcome ? teamState?.me.id : undefined
   useEffect(() => {
     if (boardViewer) recordPageEvent('board_opens')
   }, [boardViewer])
   return (
     <>
-      <Header>
+      <Header onLogin={state && !state.me && !invite && !opening && !demo
+        ? () => { clearError(); setEntryMode('login') }
+        : undefined}>
         <Help telegram={!!state?.telegram} />
-        {state?.me && !opening && !invite && direct !== 'demo' && (
+        {state?.me && !opening && !invite && !demo && (
           <>
             <span className="username">{state.me.name}</span>
             <button
@@ -479,10 +504,10 @@ function App() {
         <MatchNotice
           key={'match/' + teamState.me.id + '/' + teamState.team.round}
           state={teamState}
-          enabled={!!boardViewer || (!opening && !entryDemo && invite === teamState.team.code)}
+          enabled={!!boardViewer || (!opening && !demo && invite === teamState.team.code)}
         />
       )}
-      {(offline || error) && (
+      {(offline || error) && !(state && entryMode && !invite && !teamState) && (
         <div role="alert" className="alert">
           <TriangleAlert size={18} />
           {offline ? 'Не удаётся связаться с сервером.' : error}
@@ -499,16 +524,16 @@ function App() {
       )}
       {!state || opening ? (
         <main className="welcome">{offline ? '' : 'Загружаем ретро…'}</main>
-      ) : direct === 'demo' && !invite ? (
-        <SoloDemo
-          onExit={() => setDirect('home')}
-          onCreate={state.me ? undefined : () => setDirect('create')}
-        />
+      ) : demo && teamState && !invite ? (
+        <SoloDemo onExit={() => setDemo(false)} />
       ) : !teamState || invite ? (
         <TeamEntry
           key={invite}
-          onDemoChange={setEntryDemo}
-          focusTeam={direct === 'create'}
+          demo={demo}
+          onDemoChange={setDemo}
+          mode={entryMode}
+          onModeChange={setEntryMode}
+          error={offline ? 'Не удаётся связаться с сервером.' : error}
           invite={invite}
           dismiss={dismiss}
           clearError={clearError}

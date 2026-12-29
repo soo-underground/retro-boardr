@@ -44,7 +44,9 @@ test('после закрытия вкладки мэтч ждёт автора 
     await expect(back.getByText('Тесты зависают')).toHaveCount(0)
 
     await back.goto(invite)
-    await expect(back.getByText('Вы уже в команде', { exact: false })).toBeVisible()
+    await expect(back.locator('.invite-team')).toContainText('Роща')
+    await expect(back.getByLabel('Имя или ник')).toHaveCount(0)
+    await expect(back.getByRole('button', { name: 'Открыть доску' })).toBeVisible()
     const notice = back.getByRole('status')
     await expect(notice).toContainText('У вас мэтч!')
     await expect(notice).toContainText('Тесты зависают')

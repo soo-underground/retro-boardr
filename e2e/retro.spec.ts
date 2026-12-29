@@ -12,11 +12,12 @@ async function checkHeader(page: Page) {
 }
 
 async function checkExamples(page: Page, theme: 'light' | 'dark') {
-  const intro = page.locator('.intro')
-  const images = intro.getByRole('img')
-  await expect(intro.getByRole('button', { name: /^(С созвоном|Без созвона)$/ })).toHaveCount(0)
+  const screens = page.locator('.screens')
+  const images = screens.getByRole('img')
+  await expect(screens.getByRole('button', { name: /^(С созвоном|Без созвона)$/ })).toHaveCount(0)
   await expect(images).toHaveCount(3)
-  await expect(images.first()).toHaveAccessibleName(/У вас мэтч! Кому-то тоже понравилось.*Прод в этом спринте не падал/)
+  await expect(screens.locator('.outcomes').getByRole('img')).toHaveCount(2)
+  await expect(images.first()).toHaveAccessibleName(/У вас мэтч! Кому-то тоже понравилось.*прод в этом спринте не падал/i)
   await expect(images.nth(1)).toHaveAccessibleName(/Обсудим вместе.*10к строк слопа/)
   await expect(images.last()).toHaveAccessibleName(/Созвон можно пропустить.*Лайки собрали только хорошие\. Человеко-часы спасены!/)
   for (const image of await images.all()) {
@@ -27,22 +28,39 @@ async function checkExamples(page: Page, theme: 'light' | 'dark') {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 }
 
-async function checkLanding(page: Page) {
+async function checkLanding(page: Page, invited = false) {
   await expect(page).toHaveTitle('retro-boardr — ' + slogan)
+  await expect(page.getByRole('heading', { level: 1, name: 'Ретро уже идёт. А созвон точно нужен?' })).toBeVisible()
   await checkHeader(page)
-  const intro = page.locator('.intro')
-  await expect(intro.getByText('Почти как Tinder', { exact: true })).toBeVisible()
-  await expect(intro.getByText('Только здесь вы узнаёте, что вас с коллегами бесит одно и то же.')).toBeVisible()
-  await expect(intro.getByRole('button', { name: 'Попробовать одному' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Попробовать одному' })).toBeVisible()
+  await expect(page.getByRole('tablist')).toHaveCount(0)
+  if (invited) {
+    await expect(page.getByText('Вас пригласили в команду')).toBeVisible()
+    await expect(page.getByLabel('Имя или ник')).toBeVisible()
+    await expect(page.getByLabel('Код команды')).toHaveCount(0)
+  } else {
+    await expect(page.getByRole('banner').getByRole('button', { name: 'Войти', exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Создать команду', exact: true })).toBeVisible()
+    await expect(page.getByRole('textbox')).toHaveCount(0)
+  }
 }
 
 async function enter(page: Page, name: string) {
-  await page.getByLabel('Имя или ник').fill(name)
-  await page.locator('.login button[type=submit]').click()
+  const nickname = page.getByLabel('Имя или ник')
+  await nickname.fill(name)
+  await page.locator('form').filter({ has: nickname }).locator('button[type=submit]').click()
+}
+
+async function openCreate(page: Page) {
+  await page.getByRole('main').getByRole('button', { name: 'Создать команду', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Создать команду' })
+  await expect(dialog.getByLabel('Название команды')).toBeFocused()
+  return dialog
 }
 
 async function createTeam(page: Page, team: string, name: string) {
-  await page.getByLabel('Название команды').fill(team)
+  const dialog = await openCreate(page)
+  await dialog.getByLabel('Название команды').fill(team)
   await enter(page, name)
   await expect(page.getByLabel('Что мешало работе?')).toBeVisible()
   await checkHeader(page)
@@ -51,9 +69,15 @@ async function createTeam(page: Page, team: string, name: string) {
   return (await code.textContent())!.trim()
 }
 
+async function fillCode(page: Page, code: string) {
+  const login = page.getByRole('dialog', { name: 'Войти в команду' })
+  await login.getByRole('button', { name: 'Войти по коду' }).click()
+  await page.getByRole('dialog', { name: 'Войти по коду' }).getByLabel('Код команды').fill(code)
+}
+
 async function enterCode(page: Page, code: string) {
-  await page.locator('.entry-tabs').getByRole('tab', { name: 'Войти в команду' }).click()
-  await page.getByLabel('Код команды').fill(code)
+  await page.getByRole('banner').getByRole('button', { name: 'Войти', exact: true }).click()
+  await fillCode(page, code)
 }
 
 async function inviteLink(page: Page) {
@@ -108,7 +132,7 @@ test('тема следует системе до ручного выбора и
   const light = page.getByRole('button', { name: 'Включить светлую тему' })
   const dark = page.getByRole('button', { name: 'Включить тёмную тему' })
   await expect(light).toBeVisible()
-  const panel = page.locator('.login')
+  const panel = page.getByRole('banner')
   const night = await panel.evaluate((el) => getComputedStyle(el).backgroundColor)
   await checkExamples(page, 'dark')
   await preview(page, 'login-dark')
@@ -123,11 +147,15 @@ test('тема следует системе до ручного выбора и
   await tab.emulateMedia({ colorScheme: 'light' })
   await tab.goto('/')
   await expect(tab.getByRole('button', { name: 'Включить тёмную тему' })).toBeVisible()
+  await openCreate(page)
   await page.getByLabel('Имя или ник').fill('Луна')
+  await page.keyboard.press('Escape')
   await dark.click()
+  await openCreate(page)
   await expect(page.getByLabel('Имя или ник')).toHaveValue('Луна')
+  await page.keyboard.press('Escape')
   await checkExamples(page, 'dark')
-  await expect(tab.locator('.login')).toHaveCSS('background-color', night)
+  await expect(tab.getByRole('banner')).toHaveCSS('background-color', night)
   await page.reload()
   await expect(light).toBeVisible()
   await expect(panel).toHaveCSS('background-color', night)
@@ -160,7 +188,33 @@ test('переключатель работает при запрете лока
   await page.goto('/')
   await page.getByRole('button', { name: 'Включить тёмную тему' }).click()
   await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark')
+  await openCreate(page)
   await expect(page.getByLabel('Имя или ник')).toBeVisible()
+})
+
+test('клавиатура открывает формы, Escape возвращает фокус на кнопку вызова', async ({ page }) => {
+  await page.goto('/')
+  await checkLanding(page)
+  const create = page.getByRole('main').getByRole('button', { name: 'Создать команду' })
+  await create.press('Enter')
+  const form = page.getByRole('dialog', { name: 'Создать команду' })
+  await expect(form.getByLabel('Название команды')).toBeFocused()
+  await expect(form.getByRole('button', { name: 'Создать команду' })).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await expect(form).toBeHidden()
+  await expect(create).toBeFocused()
+
+  const login = page.getByRole('banner').getByRole('button', { name: 'Войти', exact: true })
+  await login.press('Enter')
+  const choose = page.getByRole('dialog', { name: 'Войти в команду' })
+  await choose.getByRole('button', { name: 'Войти по коду' }).press('Enter')
+  const code = page.getByRole('dialog', { name: 'Войти по коду' })
+  await expect(code.getByLabel('Код команды')).toBeFocused()
+  await expect(code.getByLabel('Имя или ник')).toBeVisible()
+  await expect(code.getByRole('button', { name: 'Войти в команду' })).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await expect(code).toBeHidden()
+  await expect(login).toBeFocused()
 })
 
 test('демо отправляет только счётчики без имён, оценок и cookie', async ({ page, baseURL }) => {
@@ -186,6 +240,11 @@ test('демо отправляет только счётчики без имё�
   await expect(page.locator('.saved-time')).toHaveCount(0)
   await preview(page, 'solo-results')
 
+  const create = await openCreate(page)
+  await page.keyboard.press('Escape')
+  await expect(create).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Создать команду' })).toBeFocused()
+  await expect(page.locator('.results .topic p')).toHaveText([/Работу с Волтом/])
   const skip = page.getByRole('button', { name: 'Пример без созвона' })
   await skip.click()
   await expect(page.locator('.results h1')).toHaveText('Созвон можно пропустить')
@@ -210,8 +269,7 @@ test('демо отправляет только счётчики без имё�
   await expect(page.getByRole('button', { name: 'Предложить решение' })).toHaveCount(0)
   await page.getByRole('button', { name: 'Ваш итог' }).click()
   await expect(page.locator('.results .topic')).toHaveCount(0)
-  await page.getByRole('button', { name: 'Создать команду' }).click()
-  await expect(page.getByLabel('Название команды')).toBeFocused()
+  await openCreate(page)
   const progress = [1, 2, 3, 4, 5].map(step => ({ event: 'demo_step_' + step }))
   await expect.poll(() => events).toEqual([
     { event: 'landing' },
@@ -387,9 +445,11 @@ test('на телефоне из демо можно вернуться к за�
   const start = page.getByRole('button', { name: 'Попробовать одному' })
   const team = page.getByLabel('Название команды')
   const name = page.getByLabel('Имя или ник')
+  await openCreate(page)
   await team.fill('Маяк')
   await name.fill('Саша')
   expect(await page.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true)
+  await page.keyboard.press('Escape')
   await start.click()
   await expect(page.locator('.deck')).toContainText('1 из 6')
   await expect(page.locator('.deck .category')).toHaveText('Что было хорошо')
@@ -398,17 +458,23 @@ test('на телефоне из демо можно вернуться к за�
   await swipeRight(page)
   await expect(page.locator('.deck')).toContainText('2 из 6')
   await page.getByRole('button', { name: 'На главную' }).click()
+  await openCreate(page)
   await expect(team).toHaveValue('Маяк')
   await expect(name).toHaveValue('Саша')
+  await page.keyboard.press('Escape')
   await start.click()
   await playDemo(page, [1, 2, 3, 4, 5, 6])
   await expect(page.locator('.results h1')).toHaveText('Обсудим вместе')
   await expect(page.locator('.unmatched')).toHaveCount(0)
   expect(await page.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true)
   await preview(page, 'solo-results-mobile')
-  await page.getByRole('button', { name: 'На главную' }).click()
+  const create = await openCreate(page)
   await expect(team).toHaveValue('Маяк')
   await expect(name).toHaveValue('Саша')
+  await create.getByRole('button', { name: 'Закрыть', exact: true }).click()
+  await expect(page.locator('.results .topic')).toHaveCount(6)
+  await page.getByRole('button', { name: 'На главную' }).click()
+  await checkLanding(page)
 })
 
 test('при ошибках 429 и 409 формы показывают ответ сервера и сохраняют текст', async ({ page }) => {
@@ -426,12 +492,13 @@ test('при ошибках 429 и 409 формы показывают отве�
     { times: 1 },
   )
   await page.goto('/')
-  await page.getByLabel('Название команды').fill('Лимит')
+  const dialog = await openCreate(page)
+  await dialog.getByLabel('Название команды').fill('Лимит')
   await enter(page, 'Саша')
   await expect(alert).toHaveText(slow)
   await expect(page.getByLabel('Название команды')).toHaveValue('Лимит')
   await expect(page.getByLabel('Имя или ник')).toHaveValue('Саша')
-  await page.getByRole('button', { name: 'Создать команду' }).click()
+  await dialog.getByRole('button', { name: 'Создать команду' }).click()
   const draft = 'Долго обсуждали релиз'
   await submit(page, draft)
   await expect(alert).toHaveText(full)
@@ -457,7 +524,6 @@ test('двое участников голосуют и видят одну до
     for (const page of [a, b]) page.on('pageerror', (e) => errors.push(e.message))
     await a.goto('/')
     await checkLanding(a)
-    await expect(a.getByRole('heading', { name: 'Ретро команды' })).toBeVisible()
     await preview(a, 'login')
     await a.getByRole('button', { name: 'Как это работает' }).click()
     await expect(a.getByRole('dialog')).toBeVisible()
@@ -475,10 +541,8 @@ test('двое участников голосуют и видят одну до
     await checkHeader(a)
     await preview(a, 'waiting-dark')
     await b.goto(await inviteLink(a))
-    await expect(b.getByRole('heading', { name: 'Вас пригласили на ретро' })).toBeVisible()
-    await expect(b.getByLabel('Код команды')).toHaveCount(0)
     await expect(b.locator('.invite-team')).toContainText('Восход')
-    await checkLanding(b)
+    await checkLanding(b, true)
     await checkExamples(b, 'dark')
     await expect(b.getByText(first)).toHaveCount(0)
     await preview(b, 'invite-mobile')
@@ -554,7 +618,7 @@ test('двое участников голосуют и видят одну до
     await preview(b, 'match-mobile')
     await noticeB.getByRole('button', { name: 'Закрыть уведомление' }).click()
     await b.getByRole('button', { name: 'Выйти' }).click()
-    await expect(b.getByLabel('Имя или ник')).toBeVisible()
+    await checkLanding(b)
     await expect(a.locator('.topic')).toHaveCount(3)
     await enterCode(b, code)
     await enter(b, 'Река')
@@ -757,8 +821,11 @@ test('команды изолированы, только создатель о�
     await submit(other, unrelated)
     await expect(other.getByText('Ждём коллег')).toBeVisible()
 
-    await member.goto('/')
-    await enterCode(member, code)
+    await member.goto(await inviteLink(other))
+    await expect(member.locator('.invite-team')).toContainText('Север')
+    await member.getByRole('button', { name: 'Другая команда' }).click()
+    await expect(member).toHaveURL(baseURL + '/')
+    await fillCode(member, code)
     await preview(member, 'join')
     await enter(member, 'Огонёк')
     await expect(member.getByRole('alert')).toContainText('Это имя уже занято')
@@ -799,7 +866,7 @@ test('команды изолированы, только создатель о�
     await remove.click()
     await preview(owner, 'remove')
     await dialog.getByRole('button', { name: 'Удалить', exact: true }).click()
-    await expect(member.getByRole('heading', { name: 'Ретро команды' })).toBeVisible()
+    await checkLanding(member)
     await expect(remove).toHaveCount(0)
     await expect(owner.locator('.team-code')).not.toHaveText(code)
     await expect(owner.locator('.team-code')).toHaveText(/\S/)
@@ -820,7 +887,7 @@ test('приглашение в другую команду, досрочное 
   const member = await browser.newPage({ baseURL, viewport: { width: 320, height: 680 } })
   try {
     await member.goto('/')
-    await expect(member.locator('.login')).toBeVisible()
+    await checkLanding(member)
     await checkExamples(member, 'light')
     await preview(member, 'entry-mobile')
     const savedCode = await createTeam(member, 'Юг', 'Свет')
@@ -850,7 +917,7 @@ test('приглашение в другую команду, досрочное 
     await enter(member, 'Свет')
     await expect(member.locator('.people')).toContainText('Запад')
     await member.goto(invite)
-    await expect(member.locator('.intro')).toBeVisible()
+    await expect(member.locator('.invite-team')).toContainText('Запад')
     await expect(member.getByLabel('Имя или ник')).toHaveCount(0)
     await member.getByRole('button', { name: 'Открыть доску' }).click()
     await expect(member).toHaveURL(baseURL + '/')
