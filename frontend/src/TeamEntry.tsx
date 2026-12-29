@@ -17,6 +17,8 @@ import { errorMessage, type Controls } from './useBoard'
 import crew from './crew.svg'
 import matchLight from './match-light.webp'
 import matchDark from './match-dark.webp'
+import meetingLight from './meeting-light.webp'
+import meetingDark from './meeting-dark.webp'
 import timeLight from './time-light.webp'
 import timeDark from './time-dark.webp'
 
@@ -41,16 +43,21 @@ export function useInvitation() {
 
 function Screenshots() {
   const match = 'У вас мэтч! Кому-то тоже понравилось: «Прод в этом спринте не падал»'
-  const result = 'Ретро сегодня не нужно. Лайки собрали только хорошие новости. Оставим их на доске. Человеко-часы спасены! Займите это время в календаре, пока никто не заметил.'
+  const meeting = 'Обсудим вместе. Завершили 8 из 8. 6 карточек. На ревью закидывают 10к строк слопа. 5 лайков.'
+  const time = 'Созвон можно пропустить. Лайки собрали только хорошие. Человеко-часы спасены!'
   return (
     <div className="screens">
       <div className="screen-match">
         <img loading="lazy" src={matchLight} width="772" height="204" alt={match} />
         <img loading="lazy" src={matchDark} width="772" height="204" alt={match} />
       </div>
-      <div className="screen-result">
-        <img loading="lazy" src={timeLight} width="888" height="570" alt={result} />
-        <img loading="lazy" src={timeDark} width="888" height="570" alt={result} />
+      <div>
+        <img loading="lazy" src={meetingLight} width="608" height="316" alt={meeting} />
+        <img loading="lazy" src={meetingDark} width="608" height="316" alt={meeting} />
+      </div>
+      <div>
+        <img loading="lazy" src={timeLight} width="608" height="316" alt={time} />
+        <img loading="lazy" src={timeDark} width="608" height="316" alt={time} />
       </div>
     </div>
   )

@@ -1094,13 +1094,13 @@ class SQLiteBoard:
         if problem_id is not None:
             if category != "idea" or type(problem_id) is not int:
                 raise InvalidAction
-            # Recheck the live results inside this write transaction. The snapshot
-            # is scoped to the current team and round and includes former likes.
+            # Results include unmatched problems too. Recheck the current team,
+            # round and results inside the write transaction.
             state = _state(db, viewer)
             problem = next((c for c in state.cards if c.id == problem_id), None)
             if problem is None:
                 raise UnknownCard
-            if not state.ready or problem.category != "problem" or not problem.likes:
+            if not state.ready or problem.category != "problem":
                 raise InvalidAction
         count = db.scalar(
             select(func.count()).select_from(cards).where(_round_cards(viewer, number))

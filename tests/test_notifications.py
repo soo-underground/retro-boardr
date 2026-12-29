@@ -250,7 +250,7 @@ def test_results_follow_latest_decision_and_coalesce_changes(board, team, drain)
     board.vote(guest, card, "dislike")
     messages = drain()
     assert {m.chat_id for m in messages} == {101, 102}
-    assert all("Ретро сегодня не нужно" in m.text for m in messages)
+    assert all("Созвон можно пропустить" in m.text for m in messages)
     for choice in ("dislike", "like", "dislike"):
         board.vote(guest, card, choice)
     assert drain(15) == []
@@ -288,7 +288,7 @@ def test_reopening_cancels_stale_results_and_early_discussion_never_skips(
     board.start_discussion(owner)
     messages = drain(30)
     assert len(messages) == 2
-    assert all("досрочно" in m.text and "не нужно" not in m.text for m in messages)
+    assert all("досрочно" in m.text and "пропустить" not in m.text for m in messages)
 
 
 def test_reminders_check_votes_and_survive_restart_with_cooldown(board, team, drain):

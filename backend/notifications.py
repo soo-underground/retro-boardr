@@ -269,7 +269,7 @@ def _text(db, batch, state) -> str | None:
         if outcome == "early":
             return "Итоги открыты досрочно. На доске видны текущие результаты."
         if outcome == "skip":
-            return "Ретро сегодня не нужно. Итоги голосования готовы."
+            return "Созвон можно пропустить. Итоги голосования готовы."
         supported = [c.category for c in state.cards if c.likes]
         topics = []
         if problems := supported.count("problem"):

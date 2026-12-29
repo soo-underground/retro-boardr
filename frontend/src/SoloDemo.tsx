@@ -14,6 +14,18 @@ const examples = firstDeck<Pick<Card, 'id' | 'category' | 'text'>>([
   { id: 6, category: 'idea', text: 'Давайте разбивать большие PR. Для начала на два по 5к строк.' },
 ])
 
+// A separate illustration. The visitor's six choices always stay intact.
+function ExampleResults({ meeting }: { meeting: boolean }) {
+  const likes = new Map(meeting ? [[4, 5], [6, 3]] : [[3, 5]])
+  return (
+    <Results
+      participation={{ finished: 8, total: 8 }}
+      meetingNeeded={meeting}
+      cards={examples.map(card => ({ ...card, likes: likes.get(card.id) ?? 0 }))}
+    />
+  )
+}
+
 type Props = {
   onExit: () => void
   onCreate?: () => void
@@ -22,6 +34,8 @@ type Props = {
 
 export function SoloDemo({ onExit, onCreate, invited }: Props) {
   const [votes, setVotes] = useState<Choice[]>([])
+  const [alternate, setAlternate] = useState(false)
+  const meeting = examples.some((card, i) => card.category !== 'good' && votes[i] === 'like')
   const current = examples[votes.length]
   const finished = votes.length === examples.length
   const lastStep = useRef<number | undefined>(undefined)
@@ -69,15 +83,27 @@ export function SoloDemo({ onExit, onCreate, invited }: Props) {
           />
         ) : (
           <div className="panel solo-finish">
-            <Results
-              demo
-              meetingNeeded={examples.some(
-                (card, i) => card.category !== 'good' && votes[i] === 'like',
-              )}
-              cards={examples.map((card, i) => ({ ...card, likes: votes[i] === 'like' ? 1 : 0 }))}
-            />
+            <div className="outcome-switch" role="group" aria-label="Примеры итогов">
+              <button type="button" aria-pressed={!alternate} onClick={() => setAlternate(false)}>
+                Ваш итог
+              </button>
+              <button type="button" aria-pressed={alternate} onClick={() => setAlternate(true)}>
+                {meeting ? 'Пример без созвона' : 'Пример с созвоном'}
+              </button>
+            </div>
+            {alternate ? (
+              <ExampleResults meeting={!meeting} />
+            ) : (
+              <Results
+                meetingNeeded={meeting}
+                cards={examples.map((card, i) => ({ ...card, likes: votes[i] === 'like' ? 1 : 0 }))}
+              />
+            )}
             <div className="form-actions">
-              <button className="subtle" onClick={() => setVotes([])}>
+              <button className="subtle" onClick={() => {
+                setAlternate(false)
+                setVotes([])
+              }}>
                 <RotateCcw size={17} /> Ещё раз
               </button>
               <button className="primary" onClick={onCreate ?? onExit}>

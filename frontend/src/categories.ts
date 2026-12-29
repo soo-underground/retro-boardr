@@ -8,6 +8,12 @@ export function firstDeck<T extends { category: Category }>(cards: readonly T[])
   return [...cards].sort((a, b) => votingPriority[a.category] - votingPriority[b.category])
 }
 
+export function cardsWord(n: number) {
+  if (n % 100 >= 11 && n % 100 <= 14) return 'карточек'
+  if (n % 10 === 1) return 'карточка'
+  return [2, 3, 4].includes(n % 10) ? 'карточки' : 'карточек'
+}
+
 export const categories = {
   problem: {
     Icon: CloudLightning,

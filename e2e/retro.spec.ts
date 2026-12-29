@@ -12,11 +12,15 @@ async function checkHeader(page: Page) {
 }
 
 async function checkExamples(page: Page, theme: 'light' | 'dark') {
-  const images = page.locator('.intro').getByRole('img')
-  await expect(images).toHaveCount(2)
+  const intro = page.locator('.intro')
+  const images = intro.getByRole('img')
+  await expect(intro.getByRole('button', { name: /^(С созвоном|Без созвона)$/ })).toHaveCount(0)
+  await expect(images).toHaveCount(3)
   await expect(images.first()).toHaveAccessibleName(/У вас мэтч! Кому-то тоже понравилось.*Прод в этом спринте не падал/)
-  await expect(images.last()).toHaveAccessibleName(/Лайки собрали только хорошие новости.*Человеко-часы спасены!/)
+  await expect(images.nth(1)).toHaveAccessibleName(/Обсудим вместе.*10к строк слопа/)
+  await expect(images.last()).toHaveAccessibleName(/Созвон можно пропустить.*Лайки собрали только хорошие\. Человеко-часы спасены!/)
   for (const image of await images.all()) {
+    await expect(image).toBeVisible()
     await expect(image).toHaveAttribute('src', new RegExp('-' + theme + '.*\\.webp'))
     await image.evaluate((img: HTMLImageElement) => img.decode())
   }
@@ -171,6 +175,8 @@ test('демо отправляет только счётчики без имё�
   const start = page.waitForRequest('**/api/page-event')
   await page.goto('/')
   expect(await (await start).headerValue('cookie')).toBeNull()
+  await checkExamples(page, 'light')
+  await preview(page, 'landing-outcomes')
   await page.getByRole('button', { name: 'Попробовать одному' }).click()
   await expect(page.locator('.deck')).toBeVisible()
   await preview(page, 'solo')
@@ -180,12 +186,30 @@ test('демо отправляет только счётчики без имё�
   await expect(page.locator('.saved-time')).toHaveCount(0)
   await preview(page, 'solo-results')
 
+  const skip = page.getByRole('button', { name: 'Пример без созвона' })
+  await skip.click()
+  await expect(page.locator('.results h1')).toHaveText('Созвон можно пропустить')
+  await expect(page.locator('.participation')).toContainText('Завершили 8 из 8')
+  await page.getByRole('button', { name: 'Ваш итог' }).click()
+  await expect(page.locator('.results .topic p')).toHaveText([/Работу с Волтом/])
+  await skip.click()
   await page.getByRole('button', { name: 'Ещё раз' }).click()
   await playDemo(page, [], 'keyboard')
-  await expect(page.locator('.results h1')).toHaveText('Ретро сегодня не нужно')
+  await expect(page.locator('.results h1')).toHaveText('Созвон можно пропустить')
   await expect(page.locator('.saved-time')).toContainText('Человеко-часы спасены')
   await expect(page.locator('.saved-time')).not.toContainText(/\d/)
+  await expect(page.locator('.unmatched article')).toHaveCount(5)
   await preview(page, 'saved-time')
+  await page.getByRole('button', { name: 'Пример с созвоном' }).click()
+  await expect(page.locator('.results h1')).toHaveText('Обсудим вместе')
+  await expect(page.locator('.participation')).toContainText('6 карточек')
+  await expect(page.getByRole('region', { name: 'Что мешало' })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Что хотим улучшить' })).toBeVisible()
+  await page.locator('.unmatched summary').click()
+  await expect(page.locator('.unmatched article').first()).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Предложить решение' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Ваш итог' }).click()
+  await expect(page.locator('.results .topic')).toHaveCount(0)
   await page.getByRole('button', { name: 'Создать команду' }).click()
   await expect(page.getByLabel('Название команды')).toBeFocused()
   const progress = [1, 2, 3, 4, 5].map(step => ({ event: 'demo_step_' + step }))
@@ -379,6 +403,7 @@ test('на телефоне из демо можно вернуться к за�
   await start.click()
   await playDemo(page, [1, 2, 3, 4, 5, 6])
   await expect(page.locator('.results h1')).toHaveText('Обсудим вместе')
+  await expect(page.locator('.unmatched')).toHaveCount(0)
   expect(await page.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true)
   await preview(page, 'solo-results-mobile')
   await page.getByRole('button', { name: 'На главную' }).click()
@@ -645,10 +670,20 @@ test('первая колода идёт по категориям, после �
       await deck.getByRole('button', { name: text === good ? /^Лайк/ : /^Дизлайк/ }).click()
     }
     for (const page of [owner, member]) {
-      await expect(page.locator('.results h1')).toHaveText('Ретро сегодня не нужно')
+      await expect(page.locator('.results h1')).toHaveText('Созвон можно пропустить')
+      await expect(page.locator('.participation')).toContainText('Завершили 2 из 2')
+      await expect(page.locator('.participation')).toContainText('3 карточки')
       await expect(page.locator('.topic p')).toHaveText([good])
-      await expect(page.locator('.free-time')).toContainText('Лайки собрали только хорошие новости')
+      await expect(page.locator('.free-time')).toContainText('Лайки собрали только хорошие.')
       await expect(page.locator('.saved-time')).toContainText('Человеко-часы спасены')
+      const unmatched = page.locator('details.unmatched')
+      await expect(unmatched.locator('summary')).toContainText(/Остались без мэтча.*2/)
+      await expect(unmatched.locator('article').first()).toBeHidden()
+      await unmatched.locator('summary').click()
+      await expect(unmatched.getByText(problem, { exact: true })).toBeVisible()
+      await expect(unmatched.getByText(idea, { exact: true })).toBeVisible()
+      await expect(unmatched.getByRole('button', { name: 'Предложить решение' })).toHaveCount(1)
+      await expect(unmatched.locator('[aria-label^="Лайков"], [aria-label^="Дизлайков"]')).toHaveCount(0)
     }
 
     await member.getByText('Мои оценки').click()
@@ -658,12 +693,14 @@ test('первая колода идёт по категориям, после �
     for (const page of [owner, member]) {
       await expect(page.locator('.results h1')).toHaveText('Обсудим вместе')
       await expect(page.locator('.topic')).toHaveCount(2)
-      await expect(page.locator('.results')).toContainText(idea)
-      await expect(page.locator('.results')).not.toContainText(problem)
+      await expect(page.locator('.topic p')).toHaveText([idea, good])
+      await expect(page.locator('.unmatched article')).toHaveCount(1)
+      await expect(page.locator('.unmatched article')).toContainText(problem)
     }
     await vote(problem).click()
     const result = owner.locator('.results')
     await expect(result.locator('.topic')).toHaveCount(3)
+    await expect(result.locator('.unmatched')).toHaveCount(0)
     for (const { title, text } of cards) {
       const group = result.getByRole('region', { name: title })
       await expect(group.getByRole('heading', { level: 2, name: title })).toBeVisible()
@@ -689,6 +726,8 @@ test('первая колода идёт по категориям, после �
       await deck.getByRole('button', { name: /^Дизлайк/ }).click()
     }
     await expect(member.locator('.results .topic p')).toHaveText([problem, idea, good])
+    await expect(member.locator('.unmatched article')).toHaveCount(2)
+    await expect(member.locator('.unmatched')).not.toContainText(later[2].text)
   } finally {
     await member.close()
   }
@@ -740,8 +779,11 @@ test('команды изолированы, только создатель о�
     await preview(owner, 'discussion')
     await dialog.getByRole('button', { name: start }).click()
     for (const page of [owner, member]) {
-      await expect(page.locator('.results h1')).toHaveText('Итоги по первым голосам')
-      await expect(page.locator('.results')).not.toContainText('Ретро сегодня не нужно')
+      await expect(page.locator('.results h1')).toHaveText('Предварительные итоги')
+      await expect(page.locator('.results')).not.toContainText('Созвон можно пропустить')
+      await expect(page.locator('.participation')).toContainText('Завершили 1 из 2')
+      await expect(page.locator('.unmatched summary')).toContainText('Пока без мэтча')
+      await expect(page.locator('.unmatched article')).toContainText(pending)
       await expect(page.locator('.saved-time')).toHaveCount(0)
       await expect(page.locator('.topic p')).toHaveText([first])
       await expect(page.getByText(unrelated)).toHaveCount(0)
@@ -791,8 +833,13 @@ test('приглашение в другую команду, досрочное 
     await member.goto(invite)
     await expect(member.locator('.invite-team')).toContainText('Запад')
     await member.getByLabel('Имя или ник').fill('Свет')
+    await checkExamples(member, 'light')
     await member.getByRole('button', { name: 'Попробовать одному' }).click()
     await playDemo(member, [1])
+    await member.getByRole('button', { name: 'Пример с созвоном' }).click()
+    await expect(member.locator('.results h1')).toHaveText('Обсудим вместе')
+    expect(await member.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    await preview(member, 'demo-meeting-mobile')
     await member.getByRole('button', { name: 'Вернуться к приглашению' }).click()
     await expect(member.getByLabel('Имя или ник')).toHaveValue('Свет')
     await expect(member).toHaveURL(invite)
@@ -814,7 +861,7 @@ test('приглашение в другую команду, досрочное 
     const start = { name: 'Начать обсуждение' }
     await page.getByRole('button', start).click()
     await page.getByRole('dialog').getByRole('button', start).click()
-    await expect(member.locator('.results h1')).toHaveText('Итоги по первым голосам')
+    await expect(member.locator('.results h1')).toHaveText('Предварительные итоги')
     await expect(member.locator('.results')).toContainText('досрочно')
     await member.getByRole('button', { name: 'К черновику' }).click()
     await expect(member.getByRole('radio', { name: 'Идея' })).toBeChecked()
@@ -976,6 +1023,43 @@ test('на итогах решение связано с проблемой и �
     await expect(member.locator('.problem-ref')).toContainText(problem)
     await preview(member, 'solution-mobile')
     await preview(page, 'solution-desktop')
+  } finally {
+    await member.close()
+  }
+})
+
+test('лайк решения добавляет в повестку идею, а исходная проблема остаётся без мэтча', async ({
+  page, browser, baseURL,
+}) => {
+  const member = await browser.newPage({ baseURL, viewport: { width: 320, height: 710 } })
+  const problem = 'Тестовая среда недоступна по вечерам'
+  const idea = 'Продлить работу стенда на два часа'
+  try {
+    await page.goto('/')
+    await createTeam(page, 'Причал', 'Лена')
+    await submit(page, problem)
+    await member.goto(await inviteLink(page))
+    await enter(member, 'Артём')
+    await member.getByRole('button', { name: 'Сразу к оценке' }).click()
+    await member.getByRole('button', { name: /^Дизлайк/ }).click()
+    await expect(member.locator('.results h1')).toHaveText('Созвон можно пропустить')
+    await member.locator('.unmatched summary').click()
+    expect(await member.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    await preview(member, 'unmatched-mobile')
+    await member.getByRole('button', { name: 'Предложить решение' }).click()
+    const dialog = member.getByRole('dialog')
+    await expect(dialog).toContainText(problem)
+    await dialog.getByLabel('Текст карточки').fill(idea)
+    await dialog.getByRole('button', { name: 'Отправить на оценку' }).click()
+    await expect(page.locator('.swipe')).toContainText(idea)
+    await page.keyboard.press('ArrowRight')
+    for (const viewer of [member, page]) {
+      await expect(viewer.locator('.results h1')).toHaveText('Обсудим вместе')
+      await expect(viewer.locator('.topic p')).toHaveText([idea])
+      await expect(viewer.locator('.topic .problem-ref')).toContainText(problem)
+      await expect(viewer.locator('.unmatched article')).toContainText(problem)
+      expect(await viewer.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    }
   } finally {
     await member.close()
   }

@@ -22,6 +22,7 @@ export async function playDemo(page: Page, liked: number[], input: 'buttons' | '
   }
   const topics = page.locator('.results .topic')
   await expect(page.locator('.results')).toBeVisible()
+  await expect(page.locator('.results .participation')).toContainText('Вы оценили 6 из 6 карточек')
   await expect(topics).toHaveCount(liked.length)
   for (const position of liked) {
     const [, text] = cards[position - 1]

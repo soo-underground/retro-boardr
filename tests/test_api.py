@@ -1,6 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 
+import pytest
 from fastapi.testclient import TestClient
 
 from backend.main import create_app
@@ -704,7 +705,8 @@ def test_local_json_only_and_session_identity(tmp_path):
         assert state(client)["cards"] == []
 
 
-def test_solutions_link_only_to_supported_problems_in_current_results(tmp_path):
+@pytest.mark.parametrize("choice", ["like", "dislike"])
+def test_solutions_link_only_to_problems_in_current_results(tmp_path, choice):
     app = create_app(tmp_path / "test.db")
     with (
         local_client(app) as owner,
@@ -725,9 +727,8 @@ def test_solutions_link_only_to_supported_problems_in_current_results(tmp_path):
         }
         assert peer.post("/api/cards", json=solution).status_code == 409
         vote(peer, good, "like")
-        assert vote(peer, problem, "dislike")["ready"]
-        assert peer.post("/api/cards", json=solution).status_code == 409
-        vote(peer, problem, "like")
+        results = vote(peer, problem, choice)
+        assert results["ready"] and results["meetingNeeded"] is (choice == "like")
         assert other.post("/api/cards", json=solution).status_code == 404
         assert (
             peer.post("/api/cards", json={**solution, "problemId": good}).status_code
@@ -750,7 +751,40 @@ def test_solutions_link_only_to_supported_problems_in_current_results(tmp_path):
         assert not new["ready"] and len(new["cards"]) == 3
         linked = new["cards"][-1]
         assert linked["problemId"] == problem and linked["category"] == "idea"
-        assert vote(owner, linked["id"], "like")["ready"]
+        assert new["cards"][0]["vote"] == choice
+        assert peer.post("/api/cards", json=solution).status_code == 409
+        completed = vote(owner, linked["id"], "like")
+        assert completed["ready"] and completed["meetingNeeded"] is True
+        assert completed["cards"][0]["likes"] == int(choice == "like")
         assert state(peer)["cards"][-1]["problemId"] == problem
+        assert (
+            peer.post(
+                "/api/cards", json={**solution, "problemId": linked["id"]}
+            ).status_code
+            == 409
+        )
         assert not post(owner, "/api/rounds", round=1)["cards"]
         assert peer.post("/api/cards", json=solution).status_code == 404
+
+
+def test_solution_in_early_results_reopens_unfinished_decks(tmp_path):
+    app = create_app(tmp_path / "test.db")
+    with local_client(app) as owner, local_client(app) as peer:
+        join(peer, create_team(owner)["team"]["code"])
+        problem = card(owner, "Нет доступа к стенду")["cards"][0]["id"]
+        early = post(owner, "/api/discussion")
+        assert early["ready"] and early["meetingNeeded"] is None
+        assert early["cards"][0]["likes"] == 0
+        new = post(
+            peer,
+            "/api/cards",
+            category="idea",
+            text="Выдавать доступ по заявке",
+            problemId=problem,
+        )
+        assert not new["ready"] and not new["team"]["forced"]
+        assert [m["remaining"] for m in new["members"]] == [1, 1]
+        assert not vote(peer, problem, "dislike")["ready"]
+        complete = vote(owner, new["cards"][-1]["id"], "dislike")
+        assert complete["ready"] and complete["meetingNeeded"] is False
+        assert complete["cards"][-1]["problemId"] == problem

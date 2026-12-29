@@ -1,50 +1,84 @@
-import { Coffee, Heart, Layers, Lightbulb } from 'lucide-react'
+import { CheckCheck, Coffee, Heart, Layers, Lightbulb, UsersRound } from 'lucide-react'
 import { categoryOrder, type Card } from './api'
-import { categories } from './categories'
+import { cardsWord, categories } from './categories'
 
+type ResultCard = Pick<Card, 'id' | 'text' | 'category' | 'likes' | 'problemId'>
 type Props = {
-  cards: Pick<Card, 'id' | 'text' | 'category' | 'likes' | 'problemId'>[]
+  cards: ResultCard[]
   onPropose?: (id: number) => void
   meetingNeeded: boolean | null
   forced?: boolean
-  demo?: boolean
+  participation?: { finished: number; total: number }
 }
 
-export function Results({ cards, meetingNeeded, forced, demo, onPropose }: Props) {
+function Participation({ participation, count }: Pick<Props, 'participation'> & { count: number }) {
+  if (!participation) {
+    return (
+      <div className="participation">
+        <CheckCheck size={17} aria-hidden="true" /> Вы оценили {count} из {count} {cardsWord(count)}
+      </div>
+    )
+  }
+  const { finished, total } = participation
+  return (
+    <div className="participation">
+      <span title="Завершили те, кто оценил все чужие карточки. Свои оценивать не нужно.">
+        <UsersRound size={16} aria-hidden="true" />
+        {total < 2 ? 'В команде пока один участник' : `Завершили ${finished} из ${total}`}
+      </span>
+      <span><Layers size={15} aria-hidden="true" /> {count} {cardsWord(count)}</span>
+    </div>
+  )
+}
+
+export function Results({ cards, meetingNeeded, forced, participation, onPropose }: Props) {
   const topics = cards.filter((c) => c.likes).sort((a, b) => b.likes! - a.likes!)
-  const problems = new Map(topics.filter(c => c.category === 'problem').map(c => [c.id, c.text]))
-  const skip = meetingNeeded === false
+  const unmatched = cards.filter((c) => c.likes === 0 && c.category !== 'good')
+  const problems = new Map(cards.filter(c => c.category === 'problem').map(c => [c.id, c.text]))
+  const partial = participation && (participation.total < 2 || participation.finished < participation.total)
+  const progress = <Participation participation={participation} count={cards.length} />
+
+  function renderCard(card: ResultCard) {
+    const { Icon, label, tint } = categories[card.category]
+    return (
+      <article key={card.id} className={(card.likes ? 'topic ' : 'unmatched-card ') + tint}>
+        {!card.likes && <span className="tag"><Icon size={16} aria-hidden="true" />{label}</span>}
+        <p>{card.text}</p>
+        {!!card.likes && (
+          <strong aria-label={'Лайков ' + card.likes}>
+            <Heart size={15} fill="currentColor" />
+            {card.likes}
+          </strong>
+        )}
+        {card.problemId && problems.has(card.problemId) && (
+          <small className="problem-ref">К проблеме «{problems.get(card.problemId)}»</small>
+        )}
+        {card.category === 'problem' && onPropose && (
+          <button className="propose" onClick={() => onPropose(card.id)}>
+            <Lightbulb size={16} aria-hidden="true" /> Предложить решение
+          </button>
+        )}
+      </article>
+    )
+  }
+
   return (
     <section className="results">
-      {skip ? (
+      {meetingNeeded === false ? (
         <div className="free-time">
           <div className="coffee">
             <Coffee size={34} aria-hidden="true" />
           </div>
-          <h1>Ретро сегодня не нужно</h1>
-          <p>
-            {topics.length
-              ? 'Лайки собрали только хорошие новости. Оставим их на доске.'
-              : 'Ни одна карточка не получила лайка.'}
-          </p>
-          <p className="saved-time">
-            Человеко-часы спасены! Займите это время в календаре, пока никто не заметил.
-          </p>
+          <h1>Созвон можно пропустить</h1>
+          {progress}
+          <p>{topics.length ? 'Лайки собрали только хорошие.' : 'Ни одна карточка не получила лайка.'}</p>
+          <p className="saved-time">Человеко-часы спасены!</p>
         </div>
       ) : (
         <>
-          <div className="tag">
-            <Layers size={16} /> Доска ретро
-          </div>
-          <h1>{meetingNeeded ? 'Обсудим вместе' : 'Итоги по первым голосам'}</h1>
-          <p>
-            {forced && 'Создатель открыл доску досрочно. '}
-            {meetingNeeded === null
-              ? 'Остались карточки без оценки. Пока рано решать, можно ли пропустить встречу.'
-              : demo
-                ? 'Вы поддержали темы для встречи. В команде хватит одного лайка от коллеги.'
-                : 'Начните с проблем и идей, которые набрали больше всего лайков.'}
-          </p>
+          <h1>{meetingNeeded ? 'Обсудим вместе' : 'Предварительные итоги'}</h1>
+          {progress}
+          {forced && partial && <p>Доску открыли досрочно. Голосование ещё не завершено.</p>}
         </>
       )}
       {categoryOrder.map((key) => {
@@ -59,28 +93,20 @@ export function Results({ cards, meetingNeeded, forced, demo, onPropose }: Props
               </span>
               {title}
             </h2>
-            <div className="topics">
-              {group.map((card) => (
-                <article key={card.id} className={'topic ' + tint}>
-                  <p>{card.text}</p>
-                  <strong aria-label={'Лайков ' + card.likes}>
-                    <Heart size={15} fill="currentColor" />
-                    {card.likes}
-                  </strong>
-                  {card.problemId && problems.has(card.problemId) && (
-                    <small className="problem-ref">К проблеме «{problems.get(card.problemId)}»</small>
-                  )}
-                  {key === 'problem' && onPropose && (
-                    <button className="propose" onClick={() => onPropose(card.id)}>
-                      <Lightbulb size={16} aria-hidden="true" /> Предложить решение
-                    </button>
-                  )}
-                </article>
-              ))}
-            </div>
+            <div className="topics">{group.map(renderCard)}</div>
           </section>
         )
       })}
+      {unmatched.length > 0 && (
+        <details className="panel history unmatched">
+          <summary>
+            {partial ? 'Пока без мэтча' : 'Остались без мэтча'} <span>{unmatched.length}</span>
+          </summary>
+          <div className="unmatched-list">
+            {unmatched.map(renderCard)}
+          </div>
+        </details>
+      )}
     </section>
   )
 }

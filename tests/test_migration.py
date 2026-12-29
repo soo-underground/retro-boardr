@@ -155,7 +155,7 @@ def test_legacy_board_survives_migration_and_restart(tmp_path, with_matches):
     restarted.engine.dispose()
 
 
-def test_solutions_only_link_to_supported_problems_in_open_results(tmp_path):
+def test_solution_remains_available_after_last_like_is_withdrawn(tmp_path):
     board = SQLiteBoard(tmp_path / "links.db")
     try:
         board.initialize()
@@ -181,18 +181,17 @@ def test_solutions_only_link_to_supported_problems_in_open_results(tmp_path):
             propose(win)
         with pytest.raises(InvalidAction):
             propose(issue, category="problem")
-        board.vote(guest, issue, "dislike")
-        with pytest.raises(InvalidAction):
-            propose(issue)
         assert board.statistics()["totals"]["cards"] == 3
 
-        board.vote(guest, issue, "like")
+        assert board.vote(guest, issue, "dislike").meetingNeeded is False
         saved = propose(issue)
+        assert board.statistics()["totals"]["cards"] == 4
         solution = saved.cards[-1]
         assert not saved.ready and solution.problemId == issue
         with pytest.raises(InvalidAction):
             propose(issue)
-        assert board.vote(owner, solution.id, "like").ready
+        results = board.vote(owner, solution.id, "like")
+        assert results.meetingNeeded is True and results.cards[0].likes == 0
         edited = board.edit_card(guest, solution.id, "Включить кеш", solution.text)
         assert edited.cards[-1].problemId == issue
         board.next_round(owner, 1)

@@ -15,16 +15,11 @@ import {
   X,
 } from 'lucide-react'
 import type { Action, Member, TeamState } from './api'
+import { cardsWord } from './categories'
 import type { Controls } from './useBoard'
 import { browserInvitation, mini, shareInvitation, telegramInvitation } from './telegram'
 import { Reminder, TelegramProfile } from './TelegramProfile'
 import './welcome.css'
-
-function cardsWord(n: number) {
-  if (n % 100 >= 11 && n % 100 <= 14) return 'карточек'
-  if (n % 10 === 1) return 'карточка'
-  return [2, 3, 4].includes(n % 10) ? 'карточки' : 'карточек'
-}
 
 type Panel = 'invite' | 'telegram' | 'discussion' | 'nextRound' | Member
 type Props = Controls & { state: TeamState }
@@ -51,7 +46,7 @@ function confirmation(
     return {
       title: 'Начать обсуждение досрочно?',
       description:
-        'Доска откроется у всей команды. На неё попадут только карточки с лайками. Новая карточка или новый участник снова откроют голосование.',
+        'Все увидят текущие итоги. Темы без мэтча будут в отдельном списке. Новая карточка или новый участник снова откроют голосование.',
       label: 'Начать обсуждение',
       action: { kind: 'discussion' },
     }
