@@ -112,7 +112,10 @@ test('прямой запуск демо учитывает прохождени
   await playDemo(page, [1])
   await expect(page.locator('.results h1')).toHaveText('Ретро сегодня не нужно')
   await expect(page.getByRole('heading', { level: 2, name: 'Что было хорошо' })).toBeVisible()
-  await expect.poll(() => events).toEqual(['tg_open', 'demo_started', 'demo_finished'])
+  await expect.poll(() => events).toEqual([
+    'tg_open', 'demo_started', 'demo_step_1', 'demo_step_2', 'demo_step_3', 'demo_step_4',
+    'demo_step_5', 'demo_finished',
+  ])
   expect(writes).toEqual([])
   await page.getByRole('button', { name: 'Создать команду' }).click()
   await expect(page.getByLabel('Название команды')).toBeFocused()

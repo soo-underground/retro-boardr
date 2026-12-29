@@ -61,7 +61,7 @@ async function openLogin(
     expect(request.method()).toBe('POST')
     const data = request.postDataJSON()
     if (path === '/api/page-event') {
-      expect(data).toEqual({ event: 'landing' })
+      expect([{ event: action === 'join' ? 'web_invites' : 'landing' }, { event: 'board_opens' }]).toContainEqual(data)
       return route.fulfill({ status: 204 })
     }
     if (path === '/api/invitation') {
@@ -224,6 +224,11 @@ test('вход через Telegram со старого адреса сохран
     const url = new URL(request.url())
     if (![legacy, primary].includes(url.origin)) return route.abort()
     if (url.pathname === '/api/state') return route.fulfill({ json: guest })
+    if (url.pathname === '/api/page-event') {
+      expect(request.postDataJSON()).toEqual({ event: 'web_invites' })
+      expect(await request.headerValue('cookie')).toBeNull()
+      return route.fulfill({ status: 204 })
+    }
     if (url.pathname === '/api/invitation') {
       expect(request.postDataJSON()).toEqual({ code })
       return route.fulfill({ json: { teamName: 'Причал' } })

@@ -702,3 +702,55 @@ def test_local_json_only_and_session_identity(tmp_path):
         response = client.post("/api/cards", json={"authorId": 2, "text": "Тема"})
         assert response.status_code == 422
         assert state(client)["cards"] == []
+
+
+def test_solutions_link_only_to_supported_problems_in_current_results(tmp_path):
+    app = create_app(tmp_path / "test.db")
+    with (
+        local_client(app) as owner,
+        local_client(app) as other,
+        local_client(app) as peer,
+    ):
+        team = create_team(owner)["team"]
+        join(peer, team["code"])
+        create_team(other, team_name="Другая")
+        problem = card(owner, "Слишком долго ждём ревью")["cards"][0]["id"]
+        good = post(owner, "/api/cards", category="good", text="Хорошая сборка")[
+            "cards"
+        ][-1]["id"]
+        solution = {
+            "text": "Ревью по очереди",
+            "category": "idea",
+            "problemId": problem,
+        }
+        assert peer.post("/api/cards", json=solution).status_code == 409
+        vote(peer, good, "like")
+        assert vote(peer, problem, "dislike")["ready"]
+        assert peer.post("/api/cards", json=solution).status_code == 409
+        vote(peer, problem, "like")
+        assert other.post("/api/cards", json=solution).status_code == 404
+        assert (
+            peer.post("/api/cards", json={**solution, "problemId": good}).status_code
+            == 409
+        )
+        assert (
+            peer.post(
+                "/api/cards", json={**solution, "category": "problem"}
+            ).status_code
+            == 409
+        )
+        for invalid in (False, 0, "1", 2**63):
+            assert (
+                owner.post(
+                    "/api/cards", json={**solution, "problemId": invalid}
+                ).status_code
+                == 422
+            )
+        new = post(peer, "/api/cards", **solution)
+        assert not new["ready"] and len(new["cards"]) == 3
+        linked = new["cards"][-1]
+        assert linked["problemId"] == problem and linked["category"] == "idea"
+        assert vote(owner, linked["id"], "like")["ready"]
+        assert state(peer)["cards"][-1]["problemId"] == problem
+        assert not post(owner, "/api/rounds", round=1)["cards"]
+        assert peer.post("/api/cards", json=solution).status_code == 404

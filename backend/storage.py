@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
 from time import time
-from typing import NamedTuple
+from typing import NamedTuple, get_args
 from unicodedata import normalize
 
 from sqlalchemy import (
@@ -39,24 +39,51 @@ from sqlalchemy.pool import QueuePool
 
 from . import notifications
 from .config import Limits
-from .domain import Card, Category, Choice, State, Team, TelegramStatus, User, snapshot
+from .domain import (
+    Card,
+    Category,
+    Choice,
+    State,
+    Team,
+    TelegramStatus,
+    User,
+    snapshot,
+    validate_card_text,
+)
 
 SESSION_TTL = 7 * 24 * 60 * 60
 CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 CATEGORY_CHECK = "category IN ('problem', 'good', 'idea')"
-CLIENT_METRICS = ("landing", "demo_started", "demo_finished")
+# Each public event increments one or more anonymous daily counters. Keep
+# server-only metrics (e.g. cards and likes) out of both allowlists.
+COMMON_EVENTS = {
+    "landing": ("landing",),
+    "board_opens": ("board_opens",),
+    "demo_started": ("demo_started",),
+    "demo_invited": ("demo_started", "demo_invited"),
+    "demo_replays": ("demo_started", "demo_replays"),
+    **{f"demo_step_{i}": (f"demo_step_{i}",) for i in range(1, 6)},
+    "demo_finished": ("demo_finished",),
+}
+CLIENT_EVENTS = {**COMMON_EVENTS, "web_invites": ("web_invites",)}
 TELEGRAM_EVENTS = {
+    **COMMON_EVENTS,
     "tg_open": ("tg_opens",),
     "tg_invite": ("tg_opens", "tg_invites"),
     "demo_started": ("demo_started", "tg_demo_started"),
+    "demo_invited": ("demo_started", "demo_invited", "tg_demo_started"),
+    "demo_replays": ("demo_started", "demo_replays", "tg_demo_started"),
+    "demo_step_1": ("demo_step_1", "tg_demo_first"),
     "demo_finished": ("demo_finished", "tg_demo_finished"),
 }
 METRICS = (
-    *CLIENT_METRICS,
+    *CLIENT_EVENTS,
     "teams",
     "joined",
+    "members",
     "cards",
     "likes",
+    "dislikes",
     "matches",
     "rounds",
     "first",
@@ -66,7 +93,9 @@ METRICS = (
     "tg_teams",
     "tg_members",
     "tg_demo_started",
+    "tg_demo_first",
     "tg_demo_finished",
+    "tg_bot_cards",
     "tg_links",
     "tg_subscriptions",
     "tg_reminders",
@@ -163,6 +192,7 @@ cards = Table(
         nullable=False,
         server_default="problem",
     ),
+    Column("problem_id", ForeignKey("cards.id")),
     Column("created_at", String, nullable=False),
     CheckConstraint("(author_id IS NULL) != (former_author_id IS NULL)"),
     sqlite_autoincrement=True,
@@ -241,6 +271,32 @@ class Viewer(NamedTuple):
     team_id: int
 
 
+class BotTarget(NamedTuple):
+    user_id: int
+    team_id: int
+    round: int
+    team_name: str
+
+
+def _bot_target(db: Connection, telegram_id: int) -> BotTarget | None:
+    # A Telegram account can have a different member profile in each team.
+    # Consent to notifications is independent of writing to the bot.
+    rows = db.execute(
+        select(users.c.id, teams.c.id, teams.c.round_number, teams.c.name)
+        .select_from(telegram_profiles)
+        .join(users, users.c.id == telegram_profiles.c.user_id)
+        .join(teams, teams.c.id == users.c.team_id)
+        .where(
+            telegram_profiles.c.telegram_id == telegram_id,
+            telegram_profiles.c.team_id == teams.c.id,
+        )
+        .limit(2)
+    ).all()
+    if len(rows) > 1:
+        raise InvalidAction
+    return BotTarget(*rows[0]) if rows else None
+
+
 def _digest(token: str) -> bytes:
     return sha256(token.encode()).digest()
 
@@ -293,12 +349,16 @@ def _migrate_rounds(db: Connection) -> None:
 
 
 def _migrate_categories(db: Connection) -> None:
-    # Older versions only collected problems. Add the field before _migrate_ids
-    # copies legacy rows into the current schema.
-    if "category" not in {col["name"] for col in inspect(db).get_columns("cards")}:
+    # Add both fields before _migrate_ids copies legacy cards into the new schema.
+    columns = {col["name"] for col in inspect(db).get_columns("cards")}
+    if "category" not in columns:
         db.exec_driver_sql(
             "ALTER TABLE cards ADD COLUMN category TEXT NOT NULL DEFAULT 'problem' "
             f"CHECK ({CATEGORY_CHECK})"
+        )
+    if "problem_id" not in columns:
+        db.exec_driver_sql(
+            "ALTER TABLE cards ADD COLUMN problem_id INTEGER REFERENCES cards(id)"
         )
 
 
@@ -428,6 +488,7 @@ def _state(db: Connection, viewer: Viewer) -> State:
                 cards.c.id,
                 cards.c.text,
                 cards.c.category,
+                cards.c.problem_id.label("problemId"),
                 author_id.label("authorId"),
                 cards.c.former_likes,
                 cards.c.created_at.label("createdAt"),
@@ -655,12 +716,11 @@ def _enter_team(
         if telegram_id is not None:
             telegram.bind(db, Viewer(user_id, team_id), telegram_id)
         changed = update(teams).where(teams.c.id == team_id).values(forced=False)
-        metrics = ()
         if creating:
             changed = changed.values(owner_id=user_id)
             metrics = ("teams", "tg_teams") if telegram_source else ("teams",)
-        elif telegram_source:
-            metrics = ("tg_members",)
+        else:
+            metrics = ("members", "tg_members") if telegram_source else ("members",)
         db.execute(changed)
         if count == 1:
             joined = db.execute(
@@ -800,12 +860,10 @@ class SQLiteBoard:
             return result.rowcount == 1
 
     def record_event(self, event: str, *, telegram: bool = False) -> None:
-        if telegram and event in TELEGRAM_EVENTS:
-            metrics = TELEGRAM_EVENTS[event]
-        elif event in CLIENT_METRICS:
-            metrics = (event,)
-        else:
+        events = TELEGRAM_EVENTS if telegram else CLIENT_EVENTS
+        if event not in events:
             raise ValueError("Unknown client event")
+        metrics = events[event]
         with self.transaction(write=True) as db:
             _record(db, *metrics)
 
@@ -989,38 +1047,89 @@ class SQLiteBoard:
         expected: int | None = None,
         *,
         category: Category = "problem",
+        problem_id: int | None = None,
     ) -> State:
         with self.transaction(write=True) as db:
             viewer = _require_viewer(db, token)
             number = _current_round(db, viewer, expected)
-            count = db.scalar(
-                select(func.count())
-                .select_from(cards)
-                .where(_round_cards(viewer, number))
+            return self._add_card(
+                db, viewer, number, text, category, problem_id=problem_id
             )
-            if count >= self.limits.max_cards:
-                raise CapacityReached(
-                    f"Достигнут лимит карточек в этом раунде — {self.limits.max_cards}. "
-                    "Создатель может начать следующий раунд."
-                )
-            db.execute(
-                insert(cards).values(
-                    team_id=viewer.team_id,
-                    round_number=number,
-                    author_id=viewer.id,
-                    text=text,
-                    category=category,
-                    created_at=datetime.now(UTC).isoformat(),
-                )
-            )
-            db.execute(
-                update(teams).where(teams.c.id == viewer.team_id).values(forced=False)
-            )
-            _record(db, "cards")
+
+    def bot_target(self, telegram_id: int) -> BotTarget | None:
+        with self.transaction() as db:
+            return _bot_target(db, telegram_id)
+
+    def add_bot_card(
+        self, telegram_id: int, target: BotTarget, text: str, category: Category
+    ) -> State:
+        with self.transaction(write=True) as db:
+            # A draft must never follow a changed profile to another board.
+            current = _bot_target(db, telegram_id)
+            if (
+                current is None
+                or current.user_id != target.user_id
+                or current.team_id != target.team_id
+            ):
+                raise Forbidden
+            if current.round != target.round:
+                raise RoundChanged
+            viewer = Viewer(current.user_id, current.team_id)
+            return self._add_card(db, viewer, current.round, text, category, bot=True)
+
+    def _add_card(
+        self,
+        db: Connection,
+        viewer: Viewer,
+        number: int,
+        text: str,
+        category: Category,
+        *,
+        problem_id: int | None = None,
+        bot: bool = False,
+    ) -> State:
+        text = validate_card_text(text)
+        if category not in get_args(Category):
+            raise ValueError("Invalid card category")
+        if problem_id is not None:
+            if category != "idea" or type(problem_id) is not int:
+                raise InvalidAction
+            # Recheck the live results inside this write transaction. The snapshot
+            # is scoped to the current team and round and includes former likes.
             state = _state(db, viewer)
-            if self.telegram_bot:
-                notifications.after_write(db, state, event="card")
-            return state
+            problem = next((c for c in state.cards if c.id == problem_id), None)
+            if problem is None:
+                raise UnknownCard
+            if not state.ready or problem.category != "problem" or not problem.likes:
+                raise InvalidAction
+        count = db.scalar(
+            select(func.count()).select_from(cards).where(_round_cards(viewer, number))
+        )
+        if count >= self.limits.max_cards:
+            raise CapacityReached(
+                f"Достигнут лимит карточек в этом раунде — {self.limits.max_cards}. "
+                "Создатель может начать следующий раунд."
+            )
+        db.execute(
+            insert(cards).values(
+                team_id=viewer.team_id,
+                round_number=number,
+                author_id=viewer.id,
+                text=text,
+                category=category,
+                problem_id=problem_id,
+                created_at=datetime.now(UTC).isoformat(),
+            )
+        )
+        db.execute(
+            update(teams).where(teams.c.id == viewer.team_id).values(forced=False)
+        )
+        metrics = ("cards", "tg_bot_cards") if bot else ("cards",)
+        _record(db, *metrics)
+        state = _state(db, viewer)
+        if self.telegram_bot:
+            notifications.after_write(db, state, event="card")
+        return state
 
     def edit_card(
         self,
@@ -1070,6 +1179,8 @@ class SQLiteBoard:
                 )
             )
             metrics = []
+            if choice == "dislike" and changed.rowcount == 1:
+                metrics.append("dislikes")
             if choice == "like" and changed.rowcount == 1:
                 metrics.append("likes")
                 match = db.execute(

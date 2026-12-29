@@ -162,6 +162,75 @@ def test_telegram_only_counts_successful_new_teams_and_members(tmp_path, monkeyp
         assert {k: v for k, v in report["totals"].items() if v} == {
             "teams": 2,
             "joined": 1,
+            "members": 3,
             "tg_teams": 1,
             "tg_members": 2,
+        }
+
+
+def test_anonymous_steps_invites_and_replays(tmp_path, monkeypatch):
+    key = token_urlsafe(32)
+    monkeypatch.setenv("RETRO_STATS_KEY", key)
+    with client(tmp_path) as api:
+        path = "/api/page-event"
+        for event in ("web_invites", "demo_invited", "demo_step_1", "demo_step_2"):
+            assert api.post(path, json={"event": event}).status_code == 204
+        for event in (
+            "tg_invite",
+            "demo_invited",
+            "demo_step_1",
+            "demo_step_2",
+            "demo_step_3",
+            "demo_step_4",
+            "demo_step_5",
+            "demo_finished",
+            "demo_replays",
+            "demo_step_1",
+            "board_opens",
+        ):
+            assert (
+                api.post(path, headers=TELEGRAM, json={"event": event}).status_code
+                == 204
+            )
+        for event in (
+            "members",
+            "likes",
+            "dislikes",
+            "tg_bot_cards",
+            "tg_demo_first",
+            "demo_step_6",
+            "demo_step_0",
+            "web_invites",
+        ):
+            assert (
+                api.post(path, headers=TELEGRAM, json={"event": event}).status_code
+                == 422
+            )
+        assert (
+            api.post(path, json={"event": "demo_step_1", "vote": "like"}).status_code
+            == 422
+        )
+        assert not api.cookies
+        counts = (
+            api.post("/api/stats", json={"key": key})
+            .raise_for_status()
+            .json()["totals"]
+        )
+        assert {k: v for k, v in counts.items() if v} == {
+            "web_invites": 1,
+            "board_opens": 1,
+            "tg_opens": 1,
+            "tg_invites": 1,
+            "demo_started": 3,
+            "demo_invited": 2,
+            "demo_replays": 1,
+            "demo_step_1": 3,
+            "demo_step_2": 2,
+            "demo_step_3": 1,
+            "demo_step_4": 1,
+            "demo_step_5": 1,
+            "demo_finished": 1,
+            "tg_demo_started": 2,
+            "tg_demo_first": 2,
+            "tg_demo_finished": 1,
         }

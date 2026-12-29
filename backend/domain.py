@@ -2,12 +2,19 @@
 
 from collections import Counter
 from collections.abc import Iterable
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 Choice = Literal["like", "dislike"]
 Category = Literal["problem", "good", "idea"]
+CardText = Annotated[str, Field(min_length=1, max_length=500, pattern=r"^[^\x00]+$")]
+_card_text = TypeAdapter(CardText, config=ConfigDict(str_strip_whitespace=True))
+
+
+def validate_card_text(value: str) -> str:
+    """Apply the same text rules to bot messages as to browser submissions."""
+    return _card_text.validate_python(value)
 
 
 class Team(BaseModel):
@@ -32,6 +39,7 @@ class Card(BaseModel):
     id: int
     text: str
     category: Category = "problem"
+    problemId: int | None = Field(default=None, exclude_if=lambda value: value is None)
     authorId: int
     createdAt: str
     vote: Choice | None = None

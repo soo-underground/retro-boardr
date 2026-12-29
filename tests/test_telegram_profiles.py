@@ -11,8 +11,10 @@ from urllib.parse import urlencode
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
-from backend import bot, notifications, telegram
+from backend import bot, notifications, storage, telegram
+from backend.config import Limits
 from backend.main import create_app
 
 BOT_TOKEN = "RETRO_TELEGRAM_BOT_TOKEN"
@@ -86,8 +88,15 @@ def test_bot_workers_follow_app_lifespan(
     running = set()
 
     async def worker(*args):
-        assert args[-1] == "example_bot"
-        name = "sender" if len(args) == 3 else "bot"
+        if len(args) == 3:
+            store, _, username = args
+            name = "sender"
+        else:
+            _, username, store, on_change = args
+            assert callable(on_change)
+            name = "bot"
+        assert isinstance(store, storage.SQLiteBoard)
+        assert username == "example_bot"
         running.add(name)
         try:
             await asyncio.Event().wait()
@@ -100,6 +109,99 @@ def test_bot_workers_follow_app_lifespan(
         assert client.get("/api/health").status_code == 200
         assert running == expected
     assert not running
+
+
+@pytest.fixture
+def bot_board():
+    board = storage.SQLiteBoard(
+        ":memory:", Limits(max_cards=2), telegram_bot="example_bot"
+    )
+    board.initialize()
+    try:
+        yield board
+    finally:
+        board.engine.dispose()
+
+
+def test_bot_card_uses_link_without_subscription_or_active_session(bot_board):
+    board = bot_board
+    team, owner = board.create_team("", "a", "Маяк", "Аня", telegram_id=101)
+    member, guest = board.join_team("", "b", team.team.code, "Ира", telegram_id=102)
+    telegram.Profiles(board).subscribe(owner, telegram.Identity(101, None), True)
+    board.add_card(owner, "Пример")
+    assert board.start_discussion(owner).team.forced
+    board.logout(guest)
+    target = board.bot_target(102)
+    assert target == (member.me.id, team.team.id, 1, "Маяк")
+    saved = board.add_bot_card(102, target, "  Попробуем вместе  ", "idea")
+    card = saved.cards[-1]
+    assert (card.text, card.authorId, card.category) == (
+        "Попробуем вместе",
+        member.me.id,
+        "idea",
+    )
+    assert not saved.telegram.enabled
+    assert not saved.ready and not saved.team.forced
+    assert board.state(owner).cards[-1] == card
+    with board.transaction() as db:
+        jobs = notifications.outbox.c
+        assert db.execute(select(jobs.kind, jobs.user_id, jobs.first_card)).all() == [
+            ("voting", team.me.id, card.id)
+        ]
+    with pytest.raises(storage.CapacityReached):
+        board.add_bot_card(102, target, "Ещё одна", "problem")
+    totals = board.statistics()["totals"]
+    assert (totals["cards"], totals["tg_bot_cards"]) == (2, 1)
+
+
+def test_bot_rechecks_single_membership_at_publication(bot_board):
+    board = bot_board
+    assert board.bot_target(101) is None
+    first, a = board.create_team("", "a", "Маяк", "Автор", telegram_id=101)
+    draft = board.bot_target(101)
+    with pytest.raises(storage.Forbidden):
+        board.add_bot_card(102, draft, "Текст", "idea")
+    _, b = board.create_team("", "b", "Юг", "Автор", telegram_id=101)
+    with pytest.raises(storage.InvalidAction):
+        board.bot_target(101)
+    with pytest.raises(storage.InvalidAction):
+        board.add_bot_card(101, draft, "Текст", "idea")
+    telegram.Profiles(board).unlink(a)
+    assert board.bot_target(101).team_id != first.team.id
+    with pytest.raises(storage.Forbidden):
+        board.add_bot_card(101, draft, "Текст", "idea")
+    assert not board.state(a).cards and not board.state(b).cards
+    assert board.statistics()["totals"]["cards"] == 0
+
+
+def test_bot_draft_expires_after_round_change_or_member_replacement(bot_board):
+    board = bot_board
+    team, owner = board.create_team("", "a", "Маяк", "Аня")
+    member, _ = board.join_team("", "b", team.team.code, "Ира", telegram_id=102)
+    draft = board.bot_target(102)
+    board.next_round(owner, 1)
+    with pytest.raises(storage.RoundChanged):
+        board.add_bot_card(102, draft, "Пример", "good")
+    draft = board.bot_target(102)
+    new_code = board.remove_member(owner, member.me.id).team.code
+    assert board.bot_target(102) is None
+    board.join_team("", "b", new_code, "Ира", telegram_id=102)
+    with pytest.raises(storage.Forbidden):
+        board.add_bot_card(102, draft, "Пример", "good")
+    assert not board.state(owner).cards
+
+
+def test_bot_validates_card_before_inserting_or_counting(bot_board):
+    board = bot_board
+    _, owner = board.create_team("", "a", "Маяк", "Аня", telegram_id=101)
+    draft = board.bot_target(101)
+    for text in ("  ", "Я" * 501, "Ноль\x00"):
+        with pytest.raises(ValueError):
+            board.add_bot_card(101, draft, text, "problem")
+    with pytest.raises(ValueError):
+        board.add_bot_card(101, draft, "Текст", "unknown")
+    assert not board.state(owner).cards
+    assert board.statistics()["totals"]["tg_bot_cards"] == 0
 
 
 def test_without_bot_team_login_still_works_and_telegram_is_unavailable(

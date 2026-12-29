@@ -9,6 +9,15 @@ from backend.storage import InvalidAction, OwnCard, SQLiteBoard
 
 ZERO = {
     "landing": 0,
+    "web_invites": 0,
+    "board_opens": 0,
+    "members": 0,
+    "dislikes": 0,
+    "demo_invited": 0,
+    "demo_replays": 0,
+    **{f"demo_step_{i}": 0 for i in range(1, 6)},
+    "tg_bot_cards": 0,
+    "tg_demo_first": 0,
     "demo_started": 0,
     "demo_finished": 0,
     "teams": 0,
@@ -78,13 +87,22 @@ def test_vote_changes_reopened_results_and_restart(board):
     card = board.add_card(owner, "Сборка").cards[0].id
     with pytest.raises(OwnCard):
         board.vote(owner, card, "like")
-    for vote in ("like", "like", "dislike", "like"):
+    for vote in ("like", "like", "dislike", "dislike", "like"):
         assert board.vote(guest, card, vote).ready
     assert board.claim_match(owner, card)
     board.add_card(guest, "Ревью")
     assert board.start_discussion(owner).ready
     expected = dict(
-        ZERO, teams=1, joined=1, cards=2, likes=2, matches=1, rounds=1, first=1
+        ZERO,
+        teams=1,
+        joined=1,
+        members=1,
+        cards=2,
+        likes=2,
+        dislikes=1,
+        matches=1,
+        rounds=1,
+        first=1,
     )
     report = board.statistics()
     assert report["totals"] == expected
@@ -102,7 +120,11 @@ def test_vote_changes_reopened_results_and_restart(board):
         card = board.add_card(owner, "Новая тема").cards[0].id
         assert board.vote(guest, card, "dislike").ready
         assert board.statistics()["totals"] == dict(
-            expected, cards=2 + previous, rounds=1 + previous, repeat=1
+            expected,
+            cards=2 + previous,
+            dislikes=1 + previous,
+            rounds=1 + previous,
+            repeat=1,
         )
 
 
@@ -112,7 +134,9 @@ def test_skip_empty_rounds_and_count_first_real_discussion_once(board):
     guest, _ = board.join_team("", "b", state.team.code, "Макс")
     board.add_card(owner, "Сборка")
     assert board.start_discussion(owner).ready
-    assert board.statistics()["totals"] == dict(ZERO, teams=1, joined=1, cards=1)
+    assert board.statistics()["totals"] == dict(
+        ZERO, teams=1, joined=1, members=1, cards=1
+    )
 
     state = board.remove_member(owner, guest.me.id)
     _, voter = board.join_team("", "c", state.team.code, "Саша")
@@ -122,7 +146,7 @@ def test_skip_empty_rounds_and_count_first_real_discussion_once(board):
     assert board.start_discussion(owner).ready
     assert board.state(voter).ready
     assert board.statistics()["totals"] == dict(
-        ZERO, teams=1, joined=1, cards=1, rounds=1, first=1
+        ZERO, teams=1, joined=1, members=3, cards=1, dislikes=1, rounds=1, first=1
     )
 
 
@@ -178,9 +202,29 @@ def test_telegram_migration_keeps_daily_history_and_team_flags(board):
         ZERO,
         teams=1,
         joined=1,
+        members=1,
         demo_started=1,
         demo_finished=1,
         tg_opens=1,
         tg_invites=1,
         tg_demo_finished=1,
     )
+
+
+def test_partial_demo_migration_does_not_invent_steps(board):
+    board.record_event("demo_started")
+    board.record_event("demo_finished")
+    with board.transaction(write=True) as db:
+        for column in (
+            "demo_step_1",
+            "web_invites",
+            "tg_bot_cards",
+            "members",
+            "dislikes",
+        ):
+            db.exec_driver_sql(f"ALTER TABLE daily_stats DROP COLUMN {column}")
+    board.initialize()
+    board.initialize()
+    assert board.statistics()["totals"] == dict(ZERO, demo_started=1, demo_finished=1)
+    board.record_event("demo_step_1")
+    assert board.statistics()["totals"]["demo_step_1"] == 1

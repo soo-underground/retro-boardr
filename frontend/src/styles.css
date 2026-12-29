@@ -1269,6 +1269,11 @@ textarea {
   margin: 10px auto 0;
   text-wrap: balance;
 }
+.free-time .saved-time {
+  margin-top: 18px;
+  color: inherit;
+  font-weight: 650;
+}
 .result-group {
   margin-top: 24px;
 }
@@ -1292,14 +1297,45 @@ textarea {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .topic {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 12px;
-  align-items: flex-start;
+  align-items: start;
   border-radius: 16px;
   padding: 18px;
   box-shadow:
     inset 0 0 0 1px light-dark(#43206a0b, #ffffff14),
     0 6px 13px #31265707;
+}
+.propose,
+.problem-ref {
+  grid-column: 1 / -1;
+  align-self: end;
+  font-size: 14px;
+}
+.propose {
+  justify-self: start;
+  border-radius: 12px;
+  background: light-dark(#ffffffa8, #130e2566);
+  padding: 9px 12px;
+  min-height: 40px;
+  color: inherit;
+}
+.propose:hover {
+  background: var(--surface);
+}
+.problem-ref,
+.edit-card blockquote {
+  border-inline-start: 3px solid currentColor;
+  padding-inline-start: 10px;
+  overflow-wrap: anywhere;
+  color: var(--subtle);
+}
+.edit-card blockquote {
+  margin: 16px 0;
+  max-height: 22dvh;
+  overflow-y: auto;
+  white-space: pre-wrap;
 }
 .topic:only-child {
   grid-column: 1 / -1;

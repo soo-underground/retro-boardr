@@ -1,16 +1,18 @@
-import { Coffee, Heart, Layers } from 'lucide-react'
+import { Coffee, Heart, Layers, Lightbulb } from 'lucide-react'
 import { categoryOrder, type Card } from './api'
 import { categories } from './categories'
 
 type Props = {
-  cards: Pick<Card, 'id' | 'text' | 'category' | 'likes'>[]
+  cards: Pick<Card, 'id' | 'text' | 'category' | 'likes' | 'problemId'>[]
+  onPropose?: (id: number) => void
   meetingNeeded: boolean | null
   forced?: boolean
   demo?: boolean
 }
 
-export function Results({ cards, meetingNeeded, forced, demo }: Props) {
+export function Results({ cards, meetingNeeded, forced, demo, onPropose }: Props) {
   const topics = cards.filter((c) => c.likes).sort((a, b) => b.likes! - a.likes!)
+  const problems = new Map(topics.filter(c => c.category === 'problem').map(c => [c.id, c.text]))
   const skip = meetingNeeded === false
   return (
     <section className="results">
@@ -22,8 +24,11 @@ export function Results({ cards, meetingNeeded, forced, demo }: Props) {
           <h1>Ретро сегодня не нужно</h1>
           <p>
             {topics.length
-              ? 'На доске только хорошее. Можно сходить за кофе, пока никто не занял это время.'
-              : 'Ни одна карточка не получила лайк. Время встречи можно оставить себе.'}
+              ? 'Лайки собрали только хорошие новости. Оставим их на доске.'
+              : 'Ни одна карточка не получила лайка.'}
+          </p>
+          <p className="saved-time">
+            Человеко-часы спасены! Займите это время в календаре, пока никто не заметил.
           </p>
         </div>
       ) : (
@@ -62,6 +67,14 @@ export function Results({ cards, meetingNeeded, forced, demo }: Props) {
                     <Heart size={15} fill="currentColor" />
                     {card.likes}
                   </strong>
+                  {card.problemId && problems.has(card.problemId) && (
+                    <small className="problem-ref">К проблеме «{problems.get(card.problemId)}»</small>
+                  )}
+                  {key === 'problem' && onPropose && (
+                    <button className="propose" onClick={() => onPropose(card.id)}>
+                      <Lightbulb size={16} aria-hidden="true" /> Предложить решение
+                    </button>
+                  )}
                 </article>
               ))}
             </div>

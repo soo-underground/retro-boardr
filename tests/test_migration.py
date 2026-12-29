@@ -6,7 +6,7 @@ from time import time
 import pytest
 
 from backend.domain import State
-from backend.storage import NameTaken, SQLiteBoard
+from backend.storage import InvalidAction, NameTaken, SQLiteBoard, UnknownCard
 
 
 def test_existing_teams_keep_completed_decks_and_invites_on_upgrade(tmp_path):
@@ -132,6 +132,14 @@ def test_legacy_board_survives_migration_and_restart(tmp_path, with_matches):
             reopened.join_team("", "outsider", saved.team.code, name)
     restored, token = reopened.join_team("", "original", saved.team.code, "Аня")
     assert restored == saved
+    assert all("problemId" not in c.model_dump() for c in restored.cards)
+    linked = reopened.add_card(
+        token, "Кешировать сборку", category="idea", problem_id=11
+    )
+    assert linked.cards[-1].problemId == 11 and not linked.ready
+    reopened.engine.dispose()
+    reopened.initialize()
+    assert reopened.state(token) == linked
     clean = reopened.next_round(token, expected=1)
     assert clean.team.round == 2 and clean.team.code == saved.team.code
     assert not clean.cards and not clean.pendingMatchIds and not clean.ready
@@ -145,6 +153,54 @@ def test_legacy_board_survives_migration_and_restart(tmp_path, with_matches):
     restarted.initialize()
     assert restarted.add_card(token, "Новая тема").cards[0].id > 12
     restarted.engine.dispose()
+
+
+def test_solutions_only_link_to_supported_problems_in_open_results(tmp_path):
+    board = SQLiteBoard(tmp_path / "links.db")
+    try:
+        board.initialize()
+        team, owner = board.create_team("", "a", "Маяк", "Аня")
+        _, guest = board.join_team("", "b", team.team.code, "Ира")
+        _, other = board.create_team("", "c", "Юг", "Саша")
+        foreign = board.add_card(other, "Чужая проблема").cards[0].id
+        issue = board.add_card(owner, "Сборка").cards[0].id
+        win = board.add_card(owner, "Релиз", category="good").cards[-1].id
+
+        def propose(problem_id, category="idea"):
+            return board.add_card(
+                guest, "Кешировать сборку", category=category, problem_id=problem_id
+            )
+
+        board.vote(guest, issue, "like")
+        with pytest.raises(InvalidAction):  # An outstanding vote hides the results.
+            propose(issue)
+        board.vote(guest, win, "like")
+        with pytest.raises(UnknownCard):
+            propose(foreign)
+        with pytest.raises(InvalidAction):
+            propose(win)
+        with pytest.raises(InvalidAction):
+            propose(issue, category="problem")
+        board.vote(guest, issue, "dislike")
+        with pytest.raises(InvalidAction):
+            propose(issue)
+        assert board.statistics()["totals"]["cards"] == 3
+
+        board.vote(guest, issue, "like")
+        saved = propose(issue)
+        solution = saved.cards[-1]
+        assert not saved.ready and solution.problemId == issue
+        with pytest.raises(InvalidAction):
+            propose(issue)
+        assert board.vote(owner, solution.id, "like").ready
+        edited = board.edit_card(guest, solution.id, "Включить кеш", solution.text)
+        assert edited.cards[-1].problemId == issue
+        board.next_round(owner, 1)
+        with pytest.raises(UnknownCard):
+            propose(issue)
+        assert not board.state(guest).cards
+    finally:
+        board.engine.dispose()
 
 
 def test_upgrade_with_retired_member_and_history_keeps_scores_until_reset(tmp_path):

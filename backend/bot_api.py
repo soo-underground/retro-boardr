@@ -18,7 +18,9 @@ class RetryAfter(Exception):
 
 
 def _request(
-    token: str, method: Literal["sendMessage", "getUpdates"], payload: dict
+    token: str,
+    method: Literal["sendMessage", "getUpdates", "answerCallbackQuery"],
+    payload: dict,
 ) -> bytes:
     connection = HTTPSConnection(
         "api.telegram.org", timeout=5 + payload.get("timeout", 0)
@@ -47,12 +49,14 @@ def _request(
         connection.close()
 
 
-def get_updates(token: str, offset: int) -> list[dict]:
+def get_updates(token: str, offset: int, *, callbacks: bool = False) -> list[dict]:
     data = _request(
         token,
         "getUpdates",
         {
-            "allowed_updates": ["message"],
+            "allowed_updates": ["message", "callback_query"]
+            if callbacks
+            else ["message"],
             "offset": offset,
             "limit": 10,
             "timeout": POLL_SECONDS,
@@ -69,12 +73,18 @@ def get_updates(token: str, offset: int) -> list[dict]:
 
 
 def send_message(token: str, chat_id: int, text: str, buttons: list[dict]) -> None:
-    _request(
-        token,
-        "sendMessage",
-        {
-            "chat_id": chat_id,
-            "text": text,
-            "reply_markup": {"inline_keyboard": [[button] for button in buttons]},
-        },
-    )
+    payload = {
+        "chat_id": chat_id,
+        "text": text,
+        "link_preview_options": {"is_disabled": True},
+    }
+    if buttons:
+        payload["reply_markup"] = {"inline_keyboard": [[button] for button in buttons]}
+    _request(token, "sendMessage", payload)
+
+
+def answer_callback(token: str, callback_id: str, text: str | None = None) -> None:
+    payload = {"callback_query_id": callback_id}
+    if text:
+        payload["text"] = text
+    _request(token, "answerCallbackQuery", payload)

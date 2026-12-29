@@ -3,10 +3,14 @@ import { embedded, mini, requestWriteAccess } from './telegram'
 export type Choice = 'like' | 'dislike'
 export const categoryOrder = ['problem', 'idea', 'good'] as const
 export type Category = (typeof categoryOrder)[number]
-type SiteEvent = 'landing' | 'demo_started' | 'demo_finished'
+type SiteEvent =
+  | 'landing' | 'web_invites' | 'board_opens'
+  | 'demo_started' | 'demo_invited' | 'demo_replays' | 'demo_finished'
+  | `demo_step_${1 | 2 | 3 | 4 | 5}`
 type PageEvent = SiteEvent | 'tg_open' | 'tg_invite'
 export type Metric =
-  | SiteEvent | 'teams' | 'joined' | 'cards' | 'likes' | 'matches' | 'rounds' | 'first' | 'repeat'
+  | SiteEvent | 'teams' | 'joined' | 'members' | 'cards' | 'likes' | 'dislikes' | 'matches'
+  | 'rounds' | 'first' | 'repeat' | 'tg_bot_cards' | 'tg_demo_first'
   | 'tg_opens' | 'tg_invites' | 'tg_teams' | 'tg_members' | 'tg_demo_started' | 'tg_demo_finished'
   | 'tg_links' | 'tg_subscriptions' | 'tg_reminders' | 'tg_sent'
 type Counts = Record<Metric, number>
@@ -58,6 +62,7 @@ export interface Card {
   id: number
   text: string
   category: Category
+  problemId?: number
   authorId: number
   createdAt: string
   vote: Choice | null
@@ -91,7 +96,7 @@ export type Action =
   | { kind: 'remove'; id: number }
   | { kind: 'discussion' }
   | { kind: 'rounds'; round: number }
-  | { kind: 'cards'; text: string; category: Category }
+  | { kind: 'cards'; text: string; category: Category; problemId?: number }
   | { kind: 'edit'; id: number; text: string; originalText: string }
   | { kind: 'vote'; id: number; vote: Choice }
   | { kind: 'telegram/restore'; teamId: number }

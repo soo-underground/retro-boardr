@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, RotateCcw, UsersRound } from 'lucide-react'
 import { recordPageEvent, type Card, type Choice } from './api'
 import { firstDeck } from './categories'
@@ -24,10 +24,22 @@ export function SoloDemo({ onExit, onCreate, invited }: Props) {
   const [votes, setVotes] = useState<Choice[]>([])
   const current = examples[votes.length]
   const finished = votes.length === examples.length
+  const lastStep = useRef<number | undefined>(undefined)
   useEffect(() => {
-    if (!votes.length) recordPageEvent('demo_started')
-    if (finished) recordPageEvent('demo_finished')
-  }, [votes.length, finished])
+    const step = votes.length
+    if (lastStep.current === step) return
+    if (!step) {
+      const replay = lastStep.current !== undefined
+      recordPageEvent(replay ? 'demo_replays' : invited ? 'demo_invited' : 'demo_started')
+    } else if (finished) {
+      recordPageEvent('demo_finished')
+    } else {
+      // Only the position in this six-card demo leaves the browser.
+      const progress = ['demo_step_1', 'demo_step_2', 'demo_step_3', 'demo_step_4', 'demo_step_5'] as const
+      recordPageEvent(progress[step - 1])
+    }
+    lastStep.current = step
+  }, [votes.length, finished, invited])
   useLayoutEffect(() => {
     window.scrollTo(0, 0)
   }, [finished])

@@ -44,6 +44,9 @@
 .report h2 {
   font-size: 20px;
 }
+.snapshot {
+  margin-top: 6px;
+}
 .retention {
   margin: 22px 0 32px;
   padding: 24px 28px;
@@ -80,6 +83,48 @@
   background: var(--surface);
   box-shadow: 0 1px 5px #22174017;
 }
+.demo-stats {
+  margin-top: 16px;
+  padding: 20px 24px;
+}
+.demo-steps {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+  margin: 12px -10px;
+}
+.demo-steps button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: 4px;
+  padding: 10px;
+  color: var(--subtle);
+  font-size: 14px;
+  font-weight: 480;
+  border-radius: 12px;
+}
+.demo-steps b {
+  font-size: 22px;
+  letter-spacing: -.025em;
+  overflow-wrap: anywhere;
+}
+.step-track {
+  width: 100%;
+  height: 6px;
+  margin-top: 4px;
+  background: var(--line);
+  border-radius: 6px;
+}
+.step-track span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--violet);
+}
+.demo-steps button:last-child .step-track span {
+  background: var(--green);
+}
 .report-grid {
   display: grid;
   grid-template-columns: minmax(332px, 2fr) minmax(0, 3fr);
@@ -111,16 +156,21 @@
 .metrics b {
   margin-left: auto;
 }
-.metrics button:hover {
+.metrics button:hover,
+.demo-steps button:hover {
   background: var(--muted);
 }
 .metrics button[aria-pressed='true'],
+.demo-steps button[aria-pressed='true'],
 .reading {
   background: var(--pale);
   color: var(--violet);
 }
 .timeline {
   padding: 24px;
+}
+.timeline > small {
+  margin-bottom: 6px;
 }
 .timeline .report-line {
   flex-wrap: wrap;
@@ -179,6 +229,13 @@
   margin-top: 10px;
   font-size: 14px;
 }
+@media (min-width: 761px) and (min-height: 580px) {
+  .chart-area {
+    align-self: start;
+    position: sticky;
+    top: 16px;
+  }
+}
 @media (max-width: 760px) {
   .report {
     padding: 20px 14px 36px;
@@ -188,6 +245,7 @@
     gap: 12px;
   }
   .retention,
+  .demo-stats,
   .timeline {
     padding: 18px;
   }
@@ -206,10 +264,35 @@
   .metrics {
     padding: 12px 6px;
   }
+  .chart-area {
+    grid-row: 1;
+  }
   .metrics button {
     min-height: 40px;
   }
   .bars {
     height: 135px;
+  }
+}
+@media (max-width: 600px) {
+  .demo-steps {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+  .demo-steps button {
+    grid-template-columns: 54px 1fr minmax(36px, auto);
+    gap: 10px;
+    min-height: 40px;
+    padding-block: 6px;
+  }
+  .demo-steps b {
+    grid-column: 3;
+    justify-self: end;
+    font-size: 16px;
+  }
+  .step-track {
+    grid-row: 1;
+    grid-column: 2;
+    margin: 0;
   }
 }

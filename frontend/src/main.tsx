@@ -74,6 +74,7 @@ function Help({ telegram }: { telegram: boolean }) {
             <li>
               На доску попадут карточки хотя бы с одним лайком. Если все проголосовали, а проблемы
               и идеи остались без лайков, встречу можно пропустить. Хорошее останется на доске.
+              В итогах под проблемой можно предложить решение. Коллеги оценят его как новую идею.
             </li>
             <li>
               Создатель может открыть итоги досрочно, удалить участника или начать следующий
@@ -85,7 +86,7 @@ function Help({ telegram }: { telegram: boolean }) {
             Новая карточка или участник снова откроют голосование. Выход из профиля сохраняет
             участие и голоса. Если вошли по имени, для возврата нужны код команды, прежнее имя и тот же
             браузер с сохранёнными cookie.
-            {telegram && ' Если привязали Telegram, выберите «Мои команды» после входа через Telegram в браузере или в Mini App. Уведомления можно включить отдельно в Mini App.'}
+            {telegram && ' Если привязали Telegram, выберите «Мои команды» после входа через Telegram в браузере или в Mini App. Уведомления можно включить отдельно в Mini App. Если к Telegram привязана одна команда, отправьте боту /card, чтобы добавить карточку прямо из чата.'}
           </p>
         </section>
       </dialog>
@@ -120,12 +121,15 @@ function CardNote({ text, setText, editing = false, busy, placeholder }: {
   )
 }
 
-function EditCardDialog({ card, send, busy, close }: Controls & { card: Card; close: () => void }) {
+type CardAction = { mode: 'edit' | 'solution'; card: Card }
+
+function CardDialog({ mode, card, send, busy, close }: Controls & CardAction & { close: () => void }) {
+  const solution = mode === 'solution'
   const dialog = useRef<HTMLDialogElement>(null)
-  const [text, setText] = useState(card.text)
+  const [text, setText] = useState(solution ? '' : card.text)
   const [error, setError] = useState('')
   const updated = text.trim()
-  const changed = updated.length > 0 && updated !== card.text
+  const changed = updated.length > 0 && (solution || updated !== card.text)
   useLayoutEffect(() => {
     dialog.current?.showModal()
   }, [])
@@ -138,24 +142,42 @@ function EditCardDialog({ card, send, busy, close }: Controls & { card: Card; cl
       onCancel={(e) => { if (busy) e.preventDefault() }}
     >
       <section>
-        <h2 id="edit-title">Редактировать карточку</h2>
-        <p>Оценки сохранятся. Если хотите предложить другую тему, создайте новую карточку.</p>
+        <h2 id="edit-title">{solution ? 'Предложить решение' : 'Редактировать карточку'}</h2>
+        {solution ? (
+          <>
+            <blockquote>{card.text}</blockquote>
+            <p>Решение станет новой идеей. Коллеги увидят её в колоде и смогут проголосовать.</p>
+          </>
+        ) : (
+          <p>Оценки сохранятся. Если хотите предложить другую тему, создайте новую карточку.</p>
+        )}
         <form onSubmit={async (e) => {
           e.preventDefault()
           if (!changed || busy) return
           setError('')
-          const saved = await send({
-            kind: 'edit', id: card.id, originalText: card.text, text: updated,
-          }, setError)
+          const saved = await send(
+            solution
+              ? { kind: 'cards', category: 'idea', text: updated, problemId: card.id }
+              : { kind: 'edit', id: card.id, originalText: card.text, text: updated },
+            setError,
+          )
           if (saved) dialog.current?.close()
         }}>
-          <CardNote text={text} setText={setText} busy={busy} editing />
+          <CardNote
+            text={text}
+            setText={setText}
+            busy={busy}
+            editing
+            placeholder={solution ? categories.idea.placeholder : undefined}
+          />
           {error && <small role="alert">{error}</small>}
           <div className="form-actions">
             <button type="button" className="subtle" disabled={busy} onClick={() => dialog.current?.close()}>
               Отмена
             </button>
-            <button className="primary" disabled={!changed || busy}>Сохранить</button>
+            <button className="primary" disabled={!changed || busy}>
+              {solution ? 'Отправить на оценку' : 'Сохранить'}
+            </button>
           </div>
         </form>
       </section>
@@ -258,7 +280,7 @@ function Workspace({ state, busy, send }: Controls & { state: TeamState }) {
   const fromReminder = mini?.teamId === state.team.id && pending.length > 0
   const [composing, setComposing] = useState(!fromReminder && mine.length === 0 && !state.ready)
   const [draft, setDraft] = useState('')
-  const [editing, setEditing] = useState<Card>()
+  const [action, setAction] = useState<CardAction>()
   const [category, setCategory] = useState<Category>('problem')
   useEffect(() => {
     if (state.ready) setComposing(false)
@@ -267,9 +289,8 @@ function Workspace({ state, busy, send }: Controls & { state: TeamState }) {
   const rated = others.filter((c) => c.vote)
   return (
     <main className="workspace">
-      <MatchNotice state={state} />
-      {editing && (
-        <EditCardDialog card={editing} send={send} busy={busy} close={() => setEditing(undefined)} />
+      {action && (
+        <CardDialog {...action} send={send} busy={busy} close={() => setAction(undefined)} />
       )}
       <div className="toolbar">
         <div className="stage">
@@ -303,6 +324,10 @@ function Workspace({ state, busy, send }: Controls & { state: TeamState }) {
               cards={state.cards}
               meetingNeeded={state.meetingNeeded}
               forced={state.team.forced}
+              onPropose={id => {
+                const card = state.cards.find(c => c.id === id)
+                if (card && !busy) setAction({ mode: 'solution', card })
+              }}
             />
           ) : pending.length ? (
             <Deck
@@ -324,7 +349,7 @@ function Workspace({ state, busy, send }: Controls & { state: TeamState }) {
               {mine.map((c) => (
                 <div key={c.id} className="decision own-card">
                   <HistoryCard category={c.category} text={c.text} />
-                  <button className="subtle" disabled={busy} onClick={() => setEditing(c)}>
+                  <button className="subtle" disabled={busy} onClick={() => setAction({ mode: 'edit', card: c })}>
                     <Pencil size={15} aria-hidden="true" /> Редактировать
                   </button>
                 </div>
@@ -398,6 +423,7 @@ function Header({ children }: { children?: ReactNode }) {
 function App() {
   const { state, send, busy, error, offline, refresh, clearError, welcome, closeWelcome } = useBoard()
   const { invite, dismiss } = useInvitation()
+  const [entryDemo, setEntryDemo] = useState(false)
   const [direct, setDirect] = useState<'demo' | 'home' | 'create'>(mini?.demo ? 'demo' : 'home')
   const [opening, setOpening] = useState(Boolean(mini?.teamId && mini.initData))
   const started = useRef(false)
@@ -416,6 +442,11 @@ function App() {
     window.scrollTo(0, 0)
   }, [state?.me?.id, invite, welcome])
   const teamState = state?.me && state.team ? { ...state, team: state.team, me: state.me } : null
+  // Count an actual visit, never a socket refresh, poll or round change.
+  const boardViewer = !opening && !invite && direct !== 'demo' && !welcome ? teamState?.me.id : undefined
+  useEffect(() => {
+    if (boardViewer) recordPageEvent('board_opens')
+  }, [boardViewer])
   return (
     <>
       <Header>
@@ -435,6 +466,13 @@ function App() {
           </>
         )}
       </Header>
+      {teamState && (
+        <MatchNotice
+          key={'match/' + teamState.me.id + '/' + teamState.team.round}
+          state={teamState}
+          enabled={!!boardViewer || (!opening && !entryDemo && invite === teamState.team.code)}
+        />
+      )}
       {(offline || error) && (
         <div role="alert" className="alert">
           <TriangleAlert size={18} />
@@ -460,6 +498,7 @@ function App() {
       ) : !teamState || invite ? (
         <TeamEntry
           key={invite}
+          onDemoChange={setEntryDemo}
           focusTeam={direct === 'create'}
           invite={invite}
           dismiss={dismiss}

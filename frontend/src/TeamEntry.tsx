@@ -96,13 +96,16 @@ function Intro({ onTry, busy, invited }: { onTry: () => void; busy: boolean; inv
 
 type Props = Controls & {
   invite: string
+  onDemoChange: (active: boolean) => void
   dismiss: () => void
   clearError: () => void
   state: Snapshot
   focusTeam?: boolean
 }
 
-export function TeamEntry({ send, busy, invite, dismiss, clearError, state, focusTeam }: Props) {
+export function TeamEntry({
+  send, busy, invite, dismiss, clearError, state, focusTeam, onDemoChange,
+}: Props) {
   const currentTeam = state.team?.name
   const sameTeam = !!invite && invite === state.team?.code
   const showTelegram = !!(mini?.initData && state.telegram)
@@ -110,11 +113,12 @@ export function TeamEntry({ send, busy, invite, dismiss, clearError, state, focu
   const [previewError, setPreviewError] = useState('')
   const [attempt, setAttempt] = useState(0)
   useEffect(() => {
-    if (!invite) {
-      recordPageEvent('landing')
-      return
-    }
-    if (sameTeam) return
+    if (!invite) recordPageEvent('landing')
+    else if (!mini) recordPageEvent('web_invites')
+  }, [invite])
+
+  useEffect(() => {
+    if (!invite || sameTeam) return
     let active = true
     setPreviewError('')
     setInvitedTeam('')
@@ -137,7 +141,10 @@ export function TeamEntry({ send, busy, invite, dismiss, clearError, state, focu
   const tabs = ['Создать команду', 'Войти в команду']
   useLayoutEffect(() => {
     if (screen === 'home') window.scrollTo(0, 0)
-  }, [screen])
+    if (screen !== 'demo') return
+    onDemoChange(true)
+    return () => onDemoChange(false)
+  }, [screen, onDemoChange])
 
   async function enterTeam() {
     if (!canEnter) return

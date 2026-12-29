@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from secrets import compare_digest, token_urlsafe
 from time import time
-from typing import Annotated, Literal
+from typing import Annotated
 from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, Header, Request, Response, WebSocket
@@ -26,7 +26,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from . import bot, notifications, storage, telegram, web_login
 from .config import Limits
-from .domain import Category, Choice, State
+from .domain import CardText, Category, Choice, State
 
 DATABASE = Path(__file__).resolve().parents[1] / "data" / "retro.db"
 COOKIE = "retro_session"
@@ -60,12 +60,10 @@ class JoinTeam(Profile, Invitation):
     pass
 
 
-CardText = Annotated[str, Field(min_length=1, max_length=500, pattern=r"^[^\x00]+$")]
-
-
 class NewCard(Command):
     text: CardText
     category: Category = "problem"
+    problemId: int | None = Field(default=None, strict=True, ge=1, lt=2**63)
 
 
 class EditCard(Command):
@@ -82,7 +80,7 @@ class NextRound(Command):
 
 
 class PageEvent(Command):
-    event: Literal["landing", "demo_started", "demo_finished", "tg_open", "tg_invite"]
+    event: str = Field(min_length=1, max_length=32)
 
 
 class ReportRequest(BaseModel):
@@ -315,7 +313,11 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
                 asyncio.create_task(notifications.run(store, bot_token, bot_username))
             )
             if polling == "1":
-                workers.append(asyncio.create_task(bot.run(bot_token, bot_username)))
+                workers.append(
+                    asyncio.create_task(
+                        bot.run(bot_token, bot_username, store, on_change)
+                    )
+                )
         try:
             yield
         finally:
@@ -346,6 +348,15 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             await asyncio.wait_for(socket.send_text("changed"), timeout=1)
         except (RuntimeError, WebSocketDisconnect, OSError, TimeoutError):
             sockets.pop(socket, None)
+
+    async def on_change(team_id: int):
+        await asyncio.gather(
+            *(
+                notify(socket, team)
+                for socket, team in tuple(sockets.items())
+                if team == team_id
+            )
+        )
 
     @app.middleware("http")
     async def same_origin(request: Request, call_next):
@@ -423,13 +434,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             joined_team = getattr(request.state, "joined_team", None)
             if joined_team is not None:
                 teams.add(joined_team)
-            await asyncio.gather(
-                *(
-                    notify(socket, team)
-                    for socket, team in tuple(sockets.items())
-                    if team in teams
-                )
-            )
+            await asyncio.gather(*(on_change(team_id) for team_id in teams))
         return response
 
     async def api_error(_, exc):
@@ -509,10 +514,10 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     @app.post("/api/page-event", status_code=204)
     @limiter.limit(f"{limits.events_per_minute}/minute")
     def page_event(request: Request, payload: PageEvent):
-        telegram = _telegram_source(request)
-        if not telegram and payload.event not in storage.CLIENT_METRICS:
+        try:
+            store.record_event(payload.event, telegram=_telegram_source(request))
+        except ValueError:
             return _error(422, "Неизвестное событие.")
-        store.record_event(payload.event, telegram=telegram)
         return Response(status_code=204)
 
     @app.post("/api/stats")
@@ -721,7 +726,13 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     def create_card(
         request: Request, payload: NewCard, token: Token, expected: ExpectedRound = None
     ) -> State:
-        return store.add_card(token, payload.text, expected, category=payload.category)
+        return store.add_card(
+            token,
+            payload.text,
+            expected,
+            category=payload.category,
+            problem_id=payload.problemId,
+        )
 
     @app.patch("/api/cards/{id}")
     @limiter.limit(f"{limits.cards_per_minute}/minute", key_func=_member_key)

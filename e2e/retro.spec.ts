@@ -161,19 +161,23 @@ test('демо отправляет только счётчики без имё�
   await preview(page, 'solo')
   await playDemo(page, [2], 'keyboard')
   await expect(page.locator('.results h1')).toHaveText('Обсудим вместе')
+  await expect(page.getByRole('button', { name: 'Предложить решение' })).toHaveCount(0)
+  await expect(page.locator('.saved-time')).toHaveCount(0)
   await preview(page, 'solo-results')
 
   await page.getByRole('button', { name: 'Ещё раз' }).click()
   await playDemo(page, [], 'keyboard')
   await expect(page.locator('.results h1')).toHaveText('Ретро сегодня не нужно')
+  await expect(page.locator('.saved-time')).toContainText('Человеко-часы спасены')
+  await expect(page.locator('.saved-time')).not.toContainText(/\d/)
+  await preview(page, 'saved-time')
   await page.getByRole('button', { name: 'Создать команду' }).click()
   await expect(page.getByLabel('Название команды')).toBeFocused()
+  const progress = [1, 2, 3, 4, 5].map(step => ({ event: 'demo_step_' + step }))
   await expect.poll(() => events).toEqual([
     { event: 'landing' },
-    { event: 'demo_started' },
-    { event: 'demo_finished' },
-    { event: 'demo_started' },
-    { event: 'demo_finished' },
+    { event: 'demo_started' }, ...progress, { event: 'demo_finished' },
+    { event: 'demo_replays' }, ...progress, { event: 'demo_finished' },
   ])
   expect(writes).toEqual([])
 })
@@ -298,11 +302,20 @@ test('отчёт открывается по отдельному ключу и 
   await expect(page.locator('.bars button')).toHaveCount(7)
   await page.getByRole('button', { name: /Запуски демо/ }).click()
   await expect(page.locator('.timeline h2')).toHaveText('Запуски демо')
+  await expect(page.locator('.demo-steps button')).toHaveCount(7)
+  await page.getByRole('button', { name: /Оценили 2 из 6/ }).click()
+  await expect(page.locator('.timeline h2')).toHaveText('Оценили 2 из 6')
+  await expect(page.locator('.bars')).toBeInViewport({ ratio: 0.95 })
+  for (const label of [/Открытия веб-приглашений/, /Открытия доски/, /Карточки из чата с ботом/, /Дизлайки/]) {
+    await expect(page.getByRole('button', { name: label })).toBeVisible()
+  }
   await expect(page.getByRole('heading', { name: 'Telegram' })).toBeVisible()
   await page.getByRole('button', { name: /Завершили демо/ }).click()
   await expect(page.locator('.timeline h2')).toHaveText('Завершили демо')
   await expect(page.getByRole('heading', { name: 'Профили и уведомления' })).toBeVisible()
   await expect(page.locator('.metrics')).not.toContainText('NaN')
+  // The selected Telegram metric now sits below the demo steps.
+  await page.evaluate(() => window.scrollTo(0, 0))
   await preview(page, 'stats')
   await page.setViewportSize({ width: 320, height: 680 })
   await page.emulateMedia({ colorScheme: 'dark' })
@@ -618,6 +631,8 @@ test('первая колода идёт по категориям, после �
     for (const page of [owner, member]) {
       await expect(page.locator('.results h1')).toHaveText('Ретро сегодня не нужно')
       await expect(page.locator('.topic p')).toHaveText([good])
+      await expect(page.locator('.free-time')).toContainText('Лайки собрали только хорошие новости')
+      await expect(page.locator('.saved-time')).toContainText('Человеко-часы спасены')
     }
 
     await member.getByText('Мои оценки').click()
@@ -711,6 +726,7 @@ test('команды изолированы, только создатель о�
     for (const page of [owner, member]) {
       await expect(page.locator('.results h1')).toHaveText('Итоги по первым голосам')
       await expect(page.locator('.results')).not.toContainText('Ретро сегодня не нужно')
+      await expect(page.locator('.saved-time')).toHaveCount(0)
       await expect(page.locator('.topic p')).toHaveText([first])
       await expect(page.getByText(unrelated)).toHaveCount(0)
     }
@@ -869,5 +885,81 @@ test('создатель начинает новый раунд для всей 
     await expect(member.getByRole('status')).toContainText(fresh)
   } finally {
     await other.close()
+  }
+})
+
+test('веб-приглашение и часть демо учитываются отдельно от доски и от завершения', async ({
+  page, request, baseURL,
+}) => {
+  const events: object[] = []
+  page.on('request', req => {
+    if (new URL(req.url()).pathname === '/api/page-event') events.push(req.postDataJSON())
+  })
+  const created = await request.post('/api/teams', {
+    headers: { Origin: baseURL! }, data: { name: 'Маяк', teamName: 'Берег' },
+  })
+  const { team } = await created.json()
+  await page.goto('/#invite=' + team.code)
+  await expect(page.locator('.invite-team')).toContainText('Берег')
+  await page.getByRole('button', { name: 'Попробовать одному' }).click()
+  await page.getByRole('button', { name: /^Лайк/ }).click()
+  await page.getByRole('button', { name: /^Дизлайк/ }).click()
+  await expect(page.locator('.deck')).toContainText('3 из 6')
+  await page.getByRole('button', { name: 'К приглашению' }).click()
+  await enter(page, 'Волна')
+  await submit(page, 'Время на ревью')
+  await expect(page.locator('.people')).toBeVisible()
+  await page.reload()
+  await expect(page.locator('.people')).toBeVisible()
+  await expect.poll(() => events).toEqual([
+    { event: 'web_invites' }, { event: 'demo_invited' },
+    { event: 'demo_step_1' }, { event: 'demo_step_2' },
+    { event: 'board_opens' }, { event: 'board_opens' },
+  ])
+})
+
+test('на итогах решение связано с проблемой и голосование продолжается без вопросов', async ({
+  page, browser, baseURL,
+}) => {
+  const member = await browser.newPage({ baseURL, viewport: { width: 320, height: 710 } })
+  const problem = 'Не хватает времени на ревью'
+  const idea = 'Назначить дежурного по ревью'
+  const propose = member.getByRole('button', { name: 'Предложить решение' })
+  try {
+    await page.goto('/')
+    await createTeam(page, 'Порт', 'Аня')
+    await submit(page, problem)
+    await member.goto(await inviteLink(page))
+    await enter(member, 'Макс')
+    await member.getByRole('button', { name: 'Сразу к оценке' }).click()
+    await expect(member.locator('.swipe')).toContainText(problem)
+    await expect(propose).toHaveCount(0)
+    await member.getByRole('button', { name: /^Лайк/ }).click()
+    await expect(propose).toBeVisible()
+    await propose.click()
+    const dialog = member.getByRole('dialog')
+    await expect(dialog).toContainText(problem)
+    await expect(dialog.getByRole('button', { name: 'Отправить на оценку' })).toBeDisabled()
+    await dialog.getByLabel('Текст карточки').fill(idea)
+    await preview(member, 'solution-dialog')
+    await dialog.getByRole('button', { name: 'Отправить на оценку' }).click()
+    await expect(dialog).toHaveCount(0)
+    await expect(member.getByText('Вы всё оценили')).toBeVisible()
+    await expect(page.locator('.swipe')).toContainText(idea)
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await page.keyboard.press('ArrowRight')
+    for (const viewer of [member, page]) {
+      await expect(viewer.locator('.topic')).toHaveCount(2)
+      await expect(viewer.locator('.topic p')).toHaveText([problem, idea])
+      await expect(viewer.locator('.problem-ref')).toContainText(problem)
+      await expect(viewer.getByRole('button', { name: 'Предложить решение' })).toHaveCount(1)
+      expect(await viewer.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    }
+    await member.reload()
+    await expect(member.locator('.problem-ref')).toContainText(problem)
+    await preview(member, 'solution-mobile')
+    await preview(page, 'solution-desktop')
+  } finally {
+    await member.close()
   }
 })
