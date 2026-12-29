@@ -10,6 +10,7 @@
 !frontend/src/*.tsx
 !frontend/src/*.css
 !frontend/src/*.svg
+!frontend/src/*.webp
 !.python-version
 !pyproject.toml
 !uv.lock

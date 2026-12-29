@@ -11,6 +11,18 @@ async function checkHeader(page: Page) {
   expect(await header.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
 }
 
+async function checkExamples(page: Page, theme: 'light' | 'dark') {
+  const images = page.locator('.intro').getByRole('img')
+  await expect(images).toHaveCount(2)
+  await expect(images.first()).toHaveAccessibleName(/У вас мэтч! Кому-то тоже понравилось.*Прод в этом спринте не падал/)
+  await expect(images.last()).toHaveAccessibleName(/Лайки собрали только хорошие новости.*Человеко-часы спасены!/)
+  for (const image of await images.all()) {
+    await expect(image).toHaveAttribute('src', new RegExp('-' + theme + '.*\\.webp'))
+    await image.evaluate((img: HTMLImageElement) => img.decode())
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+}
+
 async function checkLanding(page: Page) {
   await expect(page).toHaveTitle('retro-boardr — ' + slogan)
   await checkHeader(page)
@@ -94,6 +106,7 @@ test('тема следует системе до ручного выбора и
   await expect(light).toBeVisible()
   const panel = page.locator('.login')
   const night = await panel.evaluate((el) => getComputedStyle(el).backgroundColor)
+  await checkExamples(page, 'dark')
   await preview(page, 'login-dark')
   await page.getByRole('button', { name: 'Как это работает' }).click()
   await expect(page.getByRole('dialog')).toHaveCSS('background-color', night)
@@ -101,6 +114,7 @@ test('тема следует системе до ручного выбора и
   await page.emulateMedia({ colorScheme: 'light' })
   await expect(dark).toBeVisible()
   await expect(panel).not.toHaveCSS('background-color', night)
+  await checkExamples(page, 'light')
   const tab = await context.newPage()
   await tab.emulateMedia({ colorScheme: 'light' })
   await tab.goto('/')
@@ -108,6 +122,7 @@ test('тема следует системе до ручного выбора и
   await page.getByLabel('Имя или ник').fill('Луна')
   await dark.click()
   await expect(page.getByLabel('Имя или ник')).toHaveValue('Луна')
+  await checkExamples(page, 'dark')
   await expect(tab.locator('.login')).toHaveCSS('background-color', night)
   await page.reload()
   await expect(light).toBeVisible()
@@ -439,6 +454,7 @@ test('двое участников голосуют и видят одну до
     await expect(b.getByLabel('Код команды')).toHaveCount(0)
     await expect(b.locator('.invite-team')).toContainText('Восход')
     await checkLanding(b)
+    await checkExamples(b, 'dark')
     await expect(b.getByText(first)).toHaveCount(0)
     await preview(b, 'invite-mobile')
     await enter(b, 'Облако')
@@ -763,6 +779,7 @@ test('приглашение в другую команду, досрочное 
   try {
     await member.goto('/')
     await expect(member.locator('.login')).toBeVisible()
+    await checkExamples(member, 'light')
     await preview(member, 'entry-mobile')
     const savedCode = await createTeam(member, 'Юг', 'Свет')
     await submit(member, 'Карточка Юга')

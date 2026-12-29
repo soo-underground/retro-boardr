@@ -3,10 +3,7 @@ import {
   ArrowRight,
   CirclePlay,
   Flame,
-  Heart,
   KeyRound,
-  ListChecks,
-  PencilLine,
   Send,
   UserRound,
   UsersRound,
@@ -18,6 +15,10 @@ import { BrowserTransfer, TelegramEntry } from './TelegramProfile'
 import { useWebLogin, WebLoginOption } from './WebLoginOption'
 import { errorMessage, type Controls } from './useBoard'
 import crew from './crew.svg'
+import matchLight from './match-light.webp'
+import matchDark from './match-dark.webp'
+import timeLight from './time-light.webp'
+import timeDark from './time-dark.webp'
 
 function readInvitation() {
   const value = new URLSearchParams(location.hash.slice(1)).get('invite')
@@ -38,6 +39,23 @@ export function useInvitation() {
   return { invite: code, dismiss }
 }
 
+function Screenshots() {
+  const match = 'У вас мэтч! Кому-то тоже понравилось: «Прод в этом спринте не падал»'
+  const result = 'Ретро сегодня не нужно. Лайки собрали только хорошие новости. Оставим их на доске. Человеко-часы спасены! Займите это время в календаре, пока никто не заметил.'
+  return (
+    <div className="screens">
+      <div className="screen-match">
+        <img loading="lazy" src={matchLight} width="772" height="204" alt={match} />
+        <img loading="lazy" src={matchDark} width="772" height="204" alt={match} />
+      </div>
+      <div className="screen-result">
+        <img loading="lazy" src={timeLight} width="888" height="570" alt={result} />
+        <img loading="lazy" src={timeDark} width="888" height="570" alt={result} />
+      </div>
+    </div>
+  )
+}
+
 function Intro({ onTry, busy, invited }: { onTry: () => void; busy: boolean; invited: boolean }) {
   return (
     <section className="intro" aria-labelledby="headline">
@@ -47,35 +65,7 @@ function Intro({ onTry, busy, invited }: { onTry: () => void; busy: boolean; inv
       <p className="intro-lead">
         Собирайте темы в течение спринта, свайпайте карточки коллег и встречайтесь, только когда есть что обсудить.
       </p>
-      <ul className="benefits">
-        <li>
-          <span className="tint1">
-            <PencilLine />
-          </span>
-          <div>
-            <strong>Проблемы, идеи и удачи</strong>
-            <p>Что мешало, что получилось и что хочется улучшить.</p>
-          </div>
-        </li>
-        <li>
-          <span className="tint3">
-            <Heart />
-          </span>
-          <div>
-            <strong>Свайп вправо — и тема на доске</strong>
-            <p>Для этого хватит одного лайка от коллеги. Смахните влево, чтобы пропустить.</p>
-          </div>
-        </li>
-        <li>
-          <span className="tint2">
-            <ListChecks />
-          </span>
-          <div>
-            <strong>Нет общих тем? Можно без созвона</strong>
-            <p>Если проблемы и идеи остались без лайков, можно просто порадоваться успехам.</p>
-          </div>
-        </li>
-      </ul>
+      <Screenshots />
       <section className="try-demo" aria-labelledby="demo-title">
         <div>
           <h2 id="demo-title">
